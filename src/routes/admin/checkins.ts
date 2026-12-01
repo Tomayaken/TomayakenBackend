@@ -35,10 +35,9 @@ const getOccupantSummary = createRoute({
   tags: ["Admin"],
   summary: "滞在者の属性別の人数",
   description: [
-    "activeな災害で、いま避難所に滞在している（チェックアウトしていない）人を、年齢区分・性別ごとに数える。",
+    "activeな災害で、いま避難所に滞在している（チェックアウトしていない）人を、年齢区分・性別・配慮項目ごとに数える。",
     "- 年齢区分はリクエスト時点の日本時間の年月で計算する。",
     "- activeな災害がなければ、エラーにせずすべて 0 を返す。",
-    "- 未実装（#31）。501 NOT_IMPLEMENTED を返す。",
   ].join("\n"),
   security: adminSecurity,
   request: { params: ShelterIdParam },
@@ -98,7 +97,10 @@ export const adminCheckinRoutes = createRouter()
     });
     return c.json({ items }, 200);
   })
-  .openapi(getOccupantSummary, () => notImplemented())
+  .openapi(getOccupantSummary, async (c) => {
+    const { shelterId } = c.req.valid("param");
+    return c.json(await checkinService.getOccupantSummary(shelterId), 200);
+  })
   .openapi(proxyCheckin, () => notImplemented())
   .openapi(proxyCheckout, async (c) => {
     const { checkinId } = c.req.valid("param");

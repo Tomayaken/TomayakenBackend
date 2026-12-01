@@ -43,7 +43,7 @@
 - `GET /api/v1/admin/shelters/:shelterId/checkins?status=active` で滞在中の避難者を表示する。
 - `user.householdId` で世帯ごとにグルーピング表示できると望ましい。
 - `user` に属性（年齢区分・性別・必要な配慮）が入る。未入力は `null`。
-- 避難所ごとの属性別の人数は `GET /api/v1/admin/shelters/:shelterId/checkins/summary`（未実装）。
+- 避難所ごとの属性別の人数は `GET /api/v1/admin/shelters/:shelterId/checkins/summary` で取得する。個人情報を含まない集計値で、滞在者がいない場合は各項目が0になる。
 - 代理チェックアウト: `POST /api/v1/admin/checkins/:checkinId/checkout`。
 
 ## 7. 代理チェックイン（優先度低）

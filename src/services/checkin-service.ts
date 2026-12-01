@@ -41,6 +41,37 @@ export async function listShelterCheckins(
   }));
 }
 
+export async function getOccupantSummary(shelterId: string) {
+  const rows = await listShelterCheckins(shelterId, { activeOnly: true });
+  const summary = {
+    total: rows.length,
+    byAgeGroup: { infant: 0, child: 0, adult: 0, elderly: 0, unknown: 0 },
+    byGender: { male: 0, female: 0, other: 0, unanswered: 0, unknown: 0 },
+    byCareNeed: {
+      mobility: 0,
+      nursing_care: 0,
+      pregnancy: 0,
+      food_allergy: 0,
+      medical: 0,
+      visual: 0,
+      hearing: 0,
+      other: 0,
+    },
+    withCareNeeds: 0,
+    careNeedsUnknown: 0,
+  };
+  for (const { user } of rows) {
+    summary.byAgeGroup[user.ageGroup ?? "unknown"]++;
+    summary.byGender[user.gender ?? "unknown"]++;
+    if (user.careNeeds === null) summary.careNeedsUnknown++;
+    else if (user.careNeeds.length > 0) {
+      summary.withCareNeeds++;
+      for (const need of user.careNeeds) summary.byCareNeed[need]++;
+    }
+  }
+  return summary;
+}
+
 /** 管理画面からの代理チェックアウト。世帯の制約はない */
 export async function proxyCheckout(checkinId: string) {
   const db = getDb();
