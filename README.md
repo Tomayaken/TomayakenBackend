@@ -181,6 +181,8 @@ cp ../../../.env .env
 | `npm run test:db` | DBに実際につなぐテスト（テスト用DB `tomayaken_test` を使う） |
 | `npm run test:all` | 両方のテスト |
 | `npm run openapi` | OpenAPI を `docs/openapi.json` に書き出す |
+| `npm run worker:dev` | Cloudflare Workers のランタイムでローカルに起動（:8787、ローカルDBを使う） |
+| `npm run deploy:staging` | staging（Cloudflare Workers）にデプロイ。通常は `dev` への push で自動的に行われる（[docs/infrastructure.md](./docs/infrastructure.md#staging-環境)） |
 | `npm run db:up` / `db:down` | ローカルの PostgreSQL を起動 / 停止 |
 | `npm run db:generate` | `src/db/schema.ts` の変更からマイグレーションを生成 |
 | `npm run db:migrate` | マイグレーションを適用 |
