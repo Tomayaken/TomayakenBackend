@@ -70,7 +70,7 @@
 | Method | Path | 概要 | 利用 |
 | --- | --- | --- | --- |
 | GET | `/admin/shelters/:shelterId/checkins` | 避難者一覧 | Admin |
-| GET | `/admin/shelters/:shelterId/checkins/summary` | 滞在者の属性別の人数（未実装） | Admin |
+| GET | `/admin/shelters/:shelterId/checkins/summary` | 滞在者の属性別の人数 | Admin |
 | POST | `/admin/shelters/:shelterId/checkins` | 代理チェックイン（優先度低） | Admin |
 | POST | `/admin/checkins/:checkinId/checkout` | 代理チェックアウト | Admin |
 | POST | `/admin/shelters/:shelterId/supplies/:supplyId/in` | 入庫 | Admin |
@@ -469,7 +469,7 @@ Response: 更新後のチェックイン
 }
 ```
 
-### `GET /admin/shelters/:shelterId/checkins/summary`（未実装）
+### `GET /admin/shelters/:shelterId/checkins/summary`
 
 activeな災害で、いま避難所に滞在している（チェックアウトしていない）人を、属性ごとに数える。activeな災害がなければ、エラーにせずすべて `0` を返す。
 
