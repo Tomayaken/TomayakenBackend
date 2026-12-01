@@ -80,7 +80,7 @@ Client ──→ Cloudflare Workers (src/worker.ts) ──→ Hyperdrive ──�
    | `CLOUDFLARE_ACCOUNT_ID` | Cloudflare のアカウント ID |
    | `STAGING_DATABASE_URL` | Neon の接続文字列（マイグレーションに使う） |
 
-デプロイ先の URL は `https://tomayaken-backend-staging.<アカウントのサブドメイン>.workers.dev`。APIドキュメントは `/api/v1/docs` で見られる。
+デプロイ先の URL は <https://tomayaken-backend-staging.fuyu28.workers.dev>。APIドキュメントは [/api/v1/docs](https://tomayaken-backend-staging.fuyu28.workers.dev/api/v1/docs) で見られる。
 
 ## 本番環境
 
