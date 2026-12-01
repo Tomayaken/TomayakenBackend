@@ -196,7 +196,7 @@ cp ../../../.env .env
 
 ## CI
 
-GitHub Actions（`.github/workflows/ci.yml`）で、PR と main への push ごとに次を確認する。
+GitHub Actions（`.github/workflows/ci.yml`）で、PR と main への push ごとに次を確認する。Markdown と `explainers/` だけの変更では流さない。
 
 | ジョブ | 内容 |
 | --- | --- |
