@@ -86,6 +86,14 @@ export async function insertHousehold(db: Executor): Promise<string> {
   return row.id;
 }
 
+export async function lockHousehold(db: Executor, id: string) {
+  await db
+    .select({ id: households.id })
+    .from(households)
+    .where(eq(households.id, id))
+    .for("no key update");
+}
+
 export async function deleteHousehold(db: Executor, id: string) {
   await db.delete(households).where(eq(households.id, id));
 }

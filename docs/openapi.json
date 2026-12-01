@@ -1650,7 +1650,7 @@
           "User"
         ],
         "summary": "世帯メンバーの名前・属性を編集",
-        "description": "自分を含む、同じ世帯のメンバーの名前と属性を編集する。端末を持つメンバーも編集できる。\n- 省略した項目は変えず、null を送るとその項目を消す（name は消せない）。\n- 別の世帯の利用者は 403 FORBIDDEN。\n- 未実装（#31）。501 NOT_IMPLEMENTED を返す。",
+        "description": "自分を含む、同じ世帯のメンバーの名前と属性を編集する。端末を持つメンバーも編集できる。\n- 省略した項目は変えず、null を送るとその項目を消す（name は消せない）。\n- 別の世帯の利用者は 403 FORBIDDEN。",
         "security": [
           {
             "UserId": []
@@ -1747,7 +1747,7 @@
           "User"
         ],
         "summary": "端末を持たない家族を世帯から外す",
-        "description": "外せるのは、POST /me/household/members で追加した端末を持たない家族（hasDevice が false）だけ。\n- 端末を持つメンバーや自分、別の世帯の利用者は 403 FORBIDDEN。\n- 避難所に滞在中（チェックアウトしていない）なら 409 MEMBER_CHECKED_IN。先にチェックアウトする。\n- 過去のチェックインの記録は残す。\n- 未実装（#31）。501 NOT_IMPLEMENTED を返す。",
+        "description": "外せるのは、POST /me/household/members で追加した端末を持たない家族（hasDevice が false）だけ。\n- 端末を持つメンバーや自分、別の世帯の利用者は 403 FORBIDDEN。\n- 避難所に滞在中（チェックアウトしていない）なら 409 MEMBER_CHECKED_IN。先にチェックアウトする。\n- 過去のチェックインの記録は残す。",
         "security": [
           {
             "UserId": []
