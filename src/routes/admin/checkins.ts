@@ -10,7 +10,6 @@ import {
 } from "../../schemas/checkin.js";
 import { errorResponses, jsonBody, jsonContent } from "../../schemas/common.js";
 import { CheckinIdParam, ShelterIdParam } from "../../schemas/params.js";
-import { EMPTY_ATTRIBUTES } from "../../schemas/user.js";
 import * as checkinService from "../../services/checkin-service.js";
 import { adminSecurity, createRouter } from "../router.js";
 
@@ -20,8 +19,7 @@ const listCheckins = createRoute({
   path: "/admin/shelters/{shelterId}/checkins",
   tags: ["Admin"],
   summary: "避難者一覧",
-  description:
-    "user に属性（備考を含む）を含める。属性の保存は未実装（#31）なので、属性は null を返す。",
+  description: "user に保存済みの属性と年齢区分を含める。",
   security: adminSecurity,
   request: { params: ShelterIdParam, query: AdminCheckinQuery },
   responses: {
@@ -98,16 +96,7 @@ export const adminCheckinRoutes = createRouter()
     const items = await checkinService.listShelterCheckins(shelterId, {
       activeOnly: status === "active",
     });
-    // TODO(#31): 保存した属性を返す
-    return c.json(
-      {
-        items: items.map((item) => ({
-          ...item,
-          user: { ...item.user, ...EMPTY_ATTRIBUTES },
-        })),
-      },
-      200,
-    );
+    return c.json({ items }, 200);
   })
   .openapi(getOccupantSummary, () => notImplemented())
   .openapi(proxyCheckin, () => notImplemented())

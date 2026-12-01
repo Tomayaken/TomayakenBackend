@@ -4,6 +4,7 @@ import * as checkinRepository from "../repositories/checkin-repository.js";
 import * as disasterRepository from "../repositories/disaster-repository.js";
 import * as shelterRepository from "../repositories/shelter-repository.js";
 import * as userRepository from "../repositories/user-repository.js";
+import { attributePatch, withAgeGroup } from "./member-attributes.js";
 
 /** 日時を API の形式（ISO 文字列）にする。チェックインを返す関数はすべてこれを通す */
 function toCheckin<T extends { checkedInAt: Date; checkedOutAt: Date | null }>(
@@ -24,6 +25,7 @@ export async function listShelterCheckins(
   shelterId: string,
   { activeOnly }: { activeOnly: boolean },
 ) {
+  const now = new Date();
   const db = getDb();
   if (!(await shelterRepository.existsById(db, shelterId))) {
     throw new AppError("SHELTER_NOT_FOUND");
@@ -33,7 +35,10 @@ export async function listShelterCheckins(
     shelterId,
     { activeOnly },
   );
-  return rows.map(toCheckin);
+  return rows.map((row) => ({
+    ...toCheckin(row),
+    user: withAgeGroup(row.user, now),
+  }));
 }
 
 /** 管理画面からの代理チェックアウト。世帯の制約はない */
@@ -50,8 +55,16 @@ export function checkIn(
   user: userRepository.UserRow,
   shelterId: string,
   userIds = [user.id],
+  attributes: (Partial<userRepository.Attributes> & { userId: string })[] = [],
 ) {
   const ids = [...new Set(userIds.map((id) => id.toLowerCase()))];
+  const patches = new Map<string, Partial<userRepository.Attributes>>();
+  for (const { userId, ...patch } of attributes) {
+    const id = userId.toLowerCase();
+    if (!ids.includes(id) || patches.has(id))
+      throw new AppError("INVALID_REQUEST");
+    patches.set(id, patch);
+  }
   return getDb().transaction(async (tx) => {
     const members = await userRepository.findByHouseholdId(
       tx,
@@ -100,6 +113,12 @@ export function checkIn(
     }
     if (conflicts.length) {
       throw new AppError("ALREADY_CHECKED_IN", undefined, { conflicts });
+    }
+    for (const id of [...patches.keys()].sort()) {
+      const patch = patches.get(id);
+      if (!patch) continue;
+      const current = await userRepository.lockUser(tx, id);
+      await userRepository.updateMember(tx, id, attributePatch(current, patch));
     }
     return {
       items: ids.map((id) => {

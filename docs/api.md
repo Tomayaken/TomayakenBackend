@@ -191,8 +191,6 @@ Request: `{ "name": "2026年11月 ○○地震" }`
 
 物資の必要量や必要な対応を判断するために、世帯メンバーごとに属性を持つ（#31）。アプリを入れたときに、本人とスマホを持たない家族の分を事前に登録しておく。災害時には、位置を送ってきた端末の世帯から属性を引けるので、到着前の人の属性も到着予測で使える。事前に登録していない人の分は、チェックイン時にも入力できる。
 
-> 属性の保存は未実装。仕様だけ先に定義しており、属性を送ると `501 NOT_IMPLEMENTED`、レスポンスの属性はすべて `null` になる。
-
 | 項目 | 値 | 説明 |
 | --- | --- | --- |
 | `gender` | `male` / `female` / `other` / `unanswered` | `unanswered` は本人が回答しないことを選んだ場合 |
@@ -220,8 +218,8 @@ Request: `{ "name": "2026年11月 ○○地震" }`
 - 自由記述の欄を一般の備考にすると、選択肢で答えられる内容（「車いす」「卵アレルギー」など）まで書かれ、集計や物資の計算に使えなくなる。そのため選択式を基本にし、自由記述は「その他」のときだけにする。「その他」に多く書かれる内容は、選択肢に足していく。
 - 乳幼児・高齢者は `birthYearMonth` から分かるので、選択肢に含めない。
 - 同じ値を2回選ぶと `INVALID_REQUEST`。
-- `careNeeds` と `careNeedsOther` を同じリクエストで送るとき、`careNeeds` に `other` がなければ `careNeedsOther` は送れない（`INVALID_REQUEST`）。
-- `careNeeds` だけを送り、`other` が含まれていなければ、保存済みの `careNeedsOther` は消える。`careNeedsOther` だけを送るときは、保存済みの `careNeeds` に `other` が含まれている必要がある。
+- `careNeeds` と `careNeedsOther` を同じリクエストで送るとき、`careNeeds` に `other` がなければ `careNeedsOther` に文字列を指定できない（`INVALID_REQUEST`）。
+- `other` を外すと保存済みの `careNeedsOther` は消える。`careNeedsOther` に文字列だけを送るときは、保存済みの `careNeeds` に `other` が必要。`careNeedsOther: null` は自由記述をクリアする。
 
 #### 年齢区分（`ageGroup`）
 
@@ -242,6 +240,8 @@ Request: `{ "name": "2026年11月 ○○地震" }`
 
 アプリが初回起動時に生成したUUIDで利用者を登録する。冪等で、既存なら名前と属性を更新する。新規作成時はその利用者だけの世帯を同時に作る。
 
+この認証不要のAPIでは、レスポンスの `careNeeds` と `careNeedsOther` は常に `null`。保存した値は `GET /me/household` から取得する。
+
 Request:
 
 ```json
@@ -260,7 +260,7 @@ Request:
   "householdId": "0193...",
   "gender": "male",
   "birthYearMonth": "1985-04",
-  "careNeeds": [],
+  "careNeeds": null,
   "careNeedsOther": null,
   "ageGroup": "adult"
 }
@@ -355,7 +355,7 @@ Request:
   - 同じ避難所に滞在中のユーザーは既存のチェックインを返す（冪等）。
   - 別の避難所に滞在中のユーザーが1人でもいれば、全体を取り消して409を返す。アプリは「○○から移動しますか？」と確認し、チェックアウト後に再度チェックインする。
 - チェックインはactiveな災害に自動で紐づく。
-- `attributes` は任意（未実装。送ると `501`）。事前に属性を登録していない人の属性を、チェックインと同時に登録する。
+- `attributes` は任意。指定した人の属性をチェックインと同時に保存する。
   - 指定できるのは、このリクエストでチェックインする利用者だけ。同じ `userId` を2回指定すると `INVALID_REQUEST`。
   - `PATCH /me/household/members/:userId` と同じく利用者の属性として保存する。チェックインが失敗したら属性も保存しない。
 
@@ -445,7 +445,7 @@ Response: 更新後のチェックイン
 
 - activeな災害のチェックインだけを、到着順（`checkedInAt` の昇順）で返す。
 - activeな災害がなければ、エラーにせず空の一覧を返す。
-- `user` には属性（`careNeeds`・`careNeedsOther` を含む）が入る。属性の保存を実装するまでは `null`。
+- `user` には保存済みの属性（`careNeeds`・`careNeedsOther` を含む）と年齢区分が入る。
 
 ```json
 {

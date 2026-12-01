@@ -6,9 +6,7 @@ import { errorResponses, jsonBody, jsonContent } from "../schemas/common.js";
 import { UserIdParam } from "../schemas/params.js";
 import {
   AddHouseholdMemberRequest,
-  EMPTY_ATTRIBUTES,
   Household,
-  hasAttributes,
   UpdateHouseholdMemberRequest,
   User,
 } from "../schemas/user.js";
@@ -22,8 +20,7 @@ const getHousehold = createRoute({
   path: "/me/household",
   tags: ["User"],
   summary: "自分の世帯とメンバー",
-  description:
-    "メンバーは登録順。属性の保存は未実装（#31）なので、属性は null を返す。",
+  description: "メンバーは登録順。",
   security: userSecurity,
   middleware: [userAuth] as const,
   responses: {
@@ -41,7 +38,6 @@ const addHouseholdMember = createRoute({
   description: [
     "IDはサーバーが生成する。アプリを入れたときに、スマホを持たない家族の分も属性と一緒に登録しておく想定。",
     "- 属性は任意。",
-    "- 属性の保存は未実装（#31）。属性を送ると 501 NOT_IMPLEMENTED、レスポンスの属性は null。",
   ].join("\n"),
   security: userSecurity,
   middleware: [userAuth] as const,
@@ -126,25 +122,14 @@ const getMyCheckins = createRoute({
 
 export const meRoutes = createRouter()
   .openapi(getHousehold, async (c) => {
-    const household = await userService.getHousehold(c.var.user);
-    // TODO(#31): 保存した属性を返す
-    return c.json(
-      {
-        ...household,
-        members: household.members.map((member) => ({
-          ...member,
-          ...EMPTY_ATTRIBUTES,
-        })),
-      },
-      200,
-    );
+    return c.json(await userService.getHousehold(c.var.user), 200);
   })
   .openapi(addHouseholdMember, async (c) => {
-    const body = c.req.valid("json");
-    // TODO(#31): 属性を保存する
-    if (hasAttributes(body)) notImplemented();
-    const member = await userService.addHouseholdMember(c.var.user, body.name);
-    return c.json({ ...member, ...EMPTY_ATTRIBUTES }, 201);
+    const { name, ...attributes } = c.req.valid("json");
+    return c.json(
+      await userService.addHouseholdMember(c.var.user, name, attributes),
+      201,
+    );
   })
   .openapi(updateHouseholdMember, () => notImplemented())
   .openapi(removeHouseholdMember, () => notImplemented())
