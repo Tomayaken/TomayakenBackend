@@ -1,7 +1,7 @@
 import { z } from "@hono/zod-openapi";
 import { DateTime, itemsOf, Name, Uuid } from "./common.js";
 import { ShelterRef } from "./shelter.js";
-import { User, UserRef } from "./user.js";
+import { MemberAttributesInput, User, UserRef } from "./user.js";
 
 export const Checkin = z
   .object({
@@ -20,6 +20,18 @@ export const CheckinRequest = z
       description:
         "チェックインする利用者。自分と同じ世帯のメンバーのみ指定できる。省略時は自分（X-User-Id）のみ",
     }),
+    attributes: z
+      .array(MemberAttributesInput.extend({ userId: Uuid }))
+      .min(1)
+      .optional()
+      .openapi({
+        description: [
+          "事前に属性を登録していない人の属性を、チェックインと同時に登録する。任意。",
+          "- 指定できるのは、このリクエストでチェックインする利用者だけ。同じ userId を2回指定すると INVALID_REQUEST。",
+          "- PATCH /me/household/members/{userId} と同じく、利用者の属性として保存する。省略した項目は変えず、null を送るとその項目を消す。",
+          "- チェックイン全体と同じトランザクションで処理し、チェックインが失敗したら属性も保存しない。",
+        ].join("\n"),
+      }),
   })
   .openapi("CheckinRequest");
 
@@ -68,6 +80,31 @@ export const AdminCheckinQuery = z.object({
       description: "active: 滞在中のみ。省略時はactiveな災害の全件",
     }),
 });
+
+const count = z.number().int().min(0);
+
+export const ShelterOccupantSummary = z
+  .object({
+    total: count.openapi({ description: "滞在中の人数", example: 132 }),
+    byAgeGroup: z.object({
+      infant: count,
+      child: count,
+      adult: count,
+      elderly: count,
+      unknown: count.openapi({ description: "生まれた年月が未入力" }),
+    }),
+    byGender: z.object({
+      male: count,
+      female: count,
+      other: count,
+      unanswered: count,
+      unknown: count.openapi({ description: "性別が未入力" }),
+    }),
+    needsCare: count.openapi({
+      description: "要配慮者（needsCare が true）の人数",
+    }),
+  })
+  .openapi("ShelterOccupantSummary");
 
 export const ProxyCheckinRequest = z
   .object({ name: Name })

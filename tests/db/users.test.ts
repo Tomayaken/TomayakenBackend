@@ -41,7 +41,7 @@ describe("userService.putUser", () => {
     expect(user).toMatchObject({ id: USER_ID, name: "山田太郎" });
     expect(await countRows()).toEqual({ households: 1, users: 1 });
     expect((await userService.getHousehold(user)).members).toEqual([
-      { id: USER_ID, name: "山田太郎" },
+      { id: USER_ID, name: "山田太郎", hasDevice: true },
     ]);
   });
 
@@ -65,8 +65,8 @@ describe("userService.putUser", () => {
     });
 
     expect((await userService.getHousehold(me)).members).toEqual([
-      { id: USER_ID, name: "山田太郎" },
-      { id: member.id, name: "山田花子" },
+      { id: USER_ID, name: "山田太郎", hasDevice: true },
+      { id: member.id, name: "山田花子", hasDevice: false },
     ]);
     expect(await countRows()).toEqual({ households: 1, users: 2 });
   });
@@ -98,8 +98,8 @@ describe("userService の世帯", () => {
     expect(await userService.getHousehold(me)).toEqual({
       id: me.householdId,
       members: [
-        { id: USER_ID, name: "山田太郎" },
-        { id: member.id, name: "山田花子" },
+        { id: USER_ID, name: "山田太郎", hasDevice: true },
+        { id: member.id, name: "山田花子", hasDevice: false },
       ],
     });
   });
@@ -111,9 +111,14 @@ describe("PUT /api/v1/users/:userId", () => {
     expect(res.status).toBe(200);
     // 内部の項目（hasDevice）は返さない
     expect(Object.keys((await res.json()) as object).sort()).toEqual([
+      "ageGroup",
+      "birthYearMonth",
+      "gender",
       "householdId",
       "id",
       "name",
+      "needsCare",
+      "note",
     ]);
   });
 
@@ -142,11 +147,19 @@ describe("世帯の API（登録 → 家族の追加 → 世帯の取得）", ()
 
     const res = await app.request("/api/v1/me/household", asUser(USER_ID));
     expect(res.status).toBe(200);
+    // 属性の保存（#31）を実装するまでは、属性はすべて null
+    const noAttributes = {
+      gender: null,
+      birthYearMonth: null,
+      needsCare: null,
+      note: null,
+      ageGroup: null,
+    };
     expect(await res.json()).toEqual({
       id: member.householdId,
       members: [
-        { id: USER_ID, name: "山田太郎" },
-        { id: member.id, name: "山田花子" },
+        { id: USER_ID, name: "山田太郎", hasDevice: true, ...noAttributes },
+        { id: member.id, name: "山田花子", hasDevice: false, ...noAttributes },
       ],
     });
   });

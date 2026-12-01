@@ -33,9 +33,9 @@ export async function findById(
 export async function findByHouseholdId(
   db: Executor,
   householdId: string,
-): Promise<UserRow[]> {
+): Promise<AuthUserRow[]> {
   return db
-    .select(userColumns)
+    .select({ ...userColumns, hasDevice: users.hasDevice })
     .from(users)
     .where(eq(users.householdId, householdId))
     .orderBy(asc(users.createdAt), asc(users.id));

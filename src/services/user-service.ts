@@ -7,7 +7,7 @@ export type User = UserRow;
 
 export type Household = {
   id: string;
-  members: Pick<User, "id" | "name">[];
+  members: Pick<AuthUserRow, "id" | "name" | "hasDevice">[];
 };
 
 /**
@@ -64,7 +64,11 @@ export async function getHousehold(user: User): Promise<Household> {
   );
   return {
     id: user.householdId,
-    members: members.map(({ id, name }) => ({ id, name })),
+    members: members.map(({ id, name, hasDevice }) => ({
+      id,
+      name,
+      hasDevice,
+    })),
   };
 }
 
