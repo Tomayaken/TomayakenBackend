@@ -365,18 +365,36 @@
             "description": "生まれた年月（YYYY-MM）。日は持たない。年齢区分は保存せず、この値から計算する（事前登録から災害までの間に区分が変わるため）",
             "example": "2024-05"
           },
-          "needsCare": {
-            "type": "boolean",
+          "careNeeds": {
+            "type": "array",
             "nullable": true,
-            "description": "要配慮者か（持病・障害・妊娠など）",
-            "example": false
+            "items": {
+              "type": "string",
+              "enum": [
+                "mobility",
+                "nursing_care",
+                "pregnancy",
+                "food_allergy",
+                "medical",
+                "visual",
+                "hearing",
+                "other"
+              ],
+              "description": "必要な配慮の種類。\n- mobility: 歩行が困難・車いす\n- nursing_care: 介護が必要\n- pregnancy: 妊娠中\n- food_allergy: 食物アレルギー\n- medical: 常用薬・医療機器（透析、在宅酸素など）\n- visual: 目が不自由\n- hearing: 耳が不自由\n- other: その他（careNeedsOther に内容を書く）\n\n乳幼児・高齢者は birthYearMonth から分かるので、ここには含めない。"
+            },
+            "description": "必要な配慮の種類（複数選択）。空の配列は「配慮は不要」、null は未入力",
+            "example": [
+              "mobility",
+              "food_allergy"
+            ]
           },
-          "note": {
+          "careNeedsOther": {
             "type": "string",
             "nullable": true,
-            "maxLength": 500,
-            "description": "備考（持病・服薬・必要な配慮など）。健康に関する情報が入りうるので、本人の世帯と管理者 API にしか返さない",
-            "example": "ミルクアレルギー"
+            "minLength": 1,
+            "maxLength": 100,
+            "description": "careNeeds に other を選んだときの内容。other を選んでいなければ入力できない（INVALID_REQUEST）。\n選択肢で答えられる内容を自由記述に書かせないため、自由記述はここだけにする。\n健康に関する情報が入りうるので、本人の世帯と管理者 API にしか返さない。",
+            "example": "ペースメーカーを使用"
           },
           "ageGroup": {
             "type": "string",
@@ -398,8 +416,8 @@
           "householdId",
           "gender",
           "birthYearMonth",
-          "needsCare",
-          "note",
+          "careNeeds",
+          "careNeedsOther",
           "ageGroup"
         ]
       },
@@ -448,21 +466,39 @@
             "description": "生まれた年月（YYYY-MM）。日は持たない。年齢区分は保存せず、この値から計算する（事前登録から災害までの間に区分が変わるため）",
             "example": "2024-05"
           },
-          "needsCare": {
-            "type": "boolean",
+          "careNeeds": {
+            "type": "array",
             "nullable": true,
-            "description": "要配慮者か（持病・障害・妊娠など）",
-            "example": false
+            "items": {
+              "type": "string",
+              "enum": [
+                "mobility",
+                "nursing_care",
+                "pregnancy",
+                "food_allergy",
+                "medical",
+                "visual",
+                "hearing",
+                "other"
+              ],
+              "description": "必要な配慮の種類。\n- mobility: 歩行が困難・車いす\n- nursing_care: 介護が必要\n- pregnancy: 妊娠中\n- food_allergy: 食物アレルギー\n- medical: 常用薬・医療機器（透析、在宅酸素など）\n- visual: 目が不自由\n- hearing: 耳が不自由\n- other: その他（careNeedsOther に内容を書く）\n\n乳幼児・高齢者は birthYearMonth から分かるので、ここには含めない。"
+            },
+            "description": "必要な配慮の種類（複数選択）。空の配列は「配慮は不要」、null は未入力",
+            "example": [
+              "mobility",
+              "food_allergy"
+            ]
           },
-          "note": {
+          "careNeedsOther": {
             "type": "string",
             "nullable": true,
-            "maxLength": 500,
-            "description": "備考（持病・服薬・必要な配慮など）。健康に関する情報が入りうるので、本人の世帯と管理者 API にしか返さない",
-            "example": "ミルクアレルギー"
+            "minLength": 1,
+            "maxLength": 100,
+            "description": "careNeeds に other を選んだときの内容。other を選んでいなければ入力できない（INVALID_REQUEST）。\n選択肢で答えられる内容を自由記述に書かせないため、自由記述はここだけにする。\n健康に関する情報が入りうるので、本人の世帯と管理者 API にしか返さない。",
+            "example": "ペースメーカーを使用"
           }
         },
-        "description": "属性の入力。すべて任意。省略した項目は変えず、null を送るとその項目を消す"
+        "description": "属性の入力。すべて任意。省略した項目は変えず、null を送るとその項目を消す。\n- careNeeds と careNeedsOther を同じリクエストで送るとき、careNeeds に other がなければ careNeedsOther は送れない（INVALID_REQUEST）。\n- careNeeds だけを送り、other が含まれていなければ、保存済みの careNeedsOther は消える。\n- careNeedsOther だけを送るときは、保存済みの careNeeds に other が含まれている必要がある（実装時にサーバーで確かめる）。"
       },
       "Household": {
         "type": "object",
@@ -516,18 +552,36 @@
                 "description": "生まれた年月（YYYY-MM）。日は持たない。年齢区分は保存せず、この値から計算する（事前登録から災害までの間に区分が変わるため）",
                 "example": "2024-05"
               },
-              "needsCare": {
-                "type": "boolean",
+              "careNeeds": {
+                "type": "array",
                 "nullable": true,
-                "description": "要配慮者か（持病・障害・妊娠など）",
-                "example": false
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "mobility",
+                    "nursing_care",
+                    "pregnancy",
+                    "food_allergy",
+                    "medical",
+                    "visual",
+                    "hearing",
+                    "other"
+                  ],
+                  "description": "必要な配慮の種類。\n- mobility: 歩行が困難・車いす\n- nursing_care: 介護が必要\n- pregnancy: 妊娠中\n- food_allergy: 食物アレルギー\n- medical: 常用薬・医療機器（透析、在宅酸素など）\n- visual: 目が不自由\n- hearing: 耳が不自由\n- other: その他（careNeedsOther に内容を書く）\n\n乳幼児・高齢者は birthYearMonth から分かるので、ここには含めない。"
+                },
+                "description": "必要な配慮の種類（複数選択）。空の配列は「配慮は不要」、null は未入力",
+                "example": [
+                  "mobility",
+                  "food_allergy"
+                ]
               },
-              "note": {
+              "careNeedsOther": {
                 "type": "string",
                 "nullable": true,
-                "maxLength": 500,
-                "description": "備考（持病・服薬・必要な配慮など）。健康に関する情報が入りうるので、本人の世帯と管理者 API にしか返さない",
-                "example": "ミルクアレルギー"
+                "minLength": 1,
+                "maxLength": 100,
+                "description": "careNeeds に other を選んだときの内容。other を選んでいなければ入力できない（INVALID_REQUEST）。\n選択肢で答えられる内容を自由記述に書かせないため、自由記述はここだけにする。\n健康に関する情報が入りうるので、本人の世帯と管理者 API にしか返さない。",
+                "example": "ペースメーカーを使用"
               },
               "ageGroup": {
                 "type": "string",
@@ -547,8 +601,8 @@
               "hasDevice",
               "gender",
               "birthYearMonth",
-              "needsCare",
-              "note",
+              "careNeeds",
+              "careNeedsOther",
               "ageGroup"
             ]
           }
@@ -772,7 +826,7 @@
                   ]
                 }
               ],
-              "description": "属性の入力。すべて任意。省略した項目は変えず、null を送るとその項目を消す"
+              "description": "属性の入力。すべて任意。省略した項目は変えず、null を送るとその項目を消す。\n- careNeeds と careNeedsOther を同じリクエストで送るとき、careNeeds に other がなければ careNeedsOther は送れない（INVALID_REQUEST）。\n- careNeeds だけを送り、other が含まれていなければ、保存済みの careNeedsOther は消える。\n- careNeedsOther だけを送るときは、保存済みの careNeeds に other が含まれている必要がある（実装時にサーバーで確かめる）。"
             },
             "minItems": 1,
             "description": "事前に属性を登録していない人の属性を、チェックインと同時に登録する。任意。\n- 指定できるのは、このリクエストでチェックインする利用者だけ。同じ userId を2回指定すると INVALID_REQUEST。\n- PATCH /me/household/members/{userId} と同じく、利用者の属性として保存する。省略した項目は変えず、null を送るとその項目を消す。\n- チェックイン全体と同じトランザクションで処理し、チェックインが失敗したら属性も保存しない。"
@@ -898,17 +952,72 @@
               "unknown"
             ]
           },
-          "needsCare": {
+          "byCareNeed": {
+            "type": "object",
+            "properties": {
+              "mobility": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "nursing_care": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "pregnancy": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "food_allergy": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "medical": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "visual": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "hearing": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "other": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "mobility",
+              "nursing_care",
+              "pregnancy",
+              "food_allergy",
+              "medical",
+              "visual",
+              "hearing",
+              "other"
+            ],
+            "description": "配慮の種類ごとの人数。1人が複数を選べるので、合計は total と一致しない"
+          },
+          "withCareNeeds": {
             "type": "integer",
             "minimum": 0,
-            "description": "要配慮者（needsCare が true）の人数"
+            "description": "配慮の種類を1つ以上選んだ人数"
+          },
+          "careNeedsUnknown": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "配慮の有無が未入力（careNeeds が null）の人数"
           }
         },
         "required": [
           "total",
           "byAgeGroup",
           "byGender",
-          "needsCare"
+          "byCareNeed",
+          "withCareNeeds",
+          "careNeedsUnknown"
         ]
       },
       "ProxyCheckinResponse": {

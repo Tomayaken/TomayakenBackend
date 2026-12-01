@@ -197,12 +197,34 @@ Request: `{ "name": "2026年11月 ○○地震" }`
 | --- | --- | --- |
 | `gender` | `male` / `female` / `other` / `unanswered` | `unanswered` は本人が回答しないことを選んだ場合 |
 | `birthYearMonth` | `"2024-05"`（YYYY-MM） | 生まれた年月。日は持たない。1900-01〜今月 |
-| `needsCare` | boolean | 要配慮者か（持病・障害・妊娠など） |
-| `note` | string（500字まで） | 備考（持病・服薬・必要な配慮など） |
+| `careNeeds` | 配慮の種類の配列（下表） | 複数選択。空の配列は「配慮は不要」、`null` は未入力 |
+| `careNeedsOther` | string（100字まで） | `careNeeds` に `other` を選んだときだけ入力できる |
 | `ageGroup` | `infant` / `child` / `adult` / `elderly` | **読み取り専用**。`birthYearMonth` から計算する |
 
 - すべて任意。まだ入力していない項目は `null` を返す。
 - 入力では、省略した項目は変えず、`null` を送るとその項目を消す。
+
+#### 配慮の種類（`careNeeds`）
+
+| 値 | 内容 |
+| --- | --- |
+| `mobility` | 歩行が困難・車いす |
+| `nursing_care` | 介護が必要 |
+| `pregnancy` | 妊娠中 |
+| `food_allergy` | 食物アレルギー |
+| `medical` | 常用薬・医療機器（透析、在宅酸素など） |
+| `visual` | 目が不自由 |
+| `hearing` | 耳が不自由 |
+| `other` | その他（`careNeedsOther` に内容を書く） |
+
+- 自由記述の欄を一般の備考にすると、選択肢で答えられる内容（「車いす」「卵アレルギー」など）まで書かれ、集計や物資の計算に使えなくなる。そのため選択式を基本にし、自由記述は「その他」のときだけにする。「その他」に多く書かれる内容は、選択肢に足していく。
+- 乳幼児・高齢者は `birthYearMonth` から分かるので、選択肢に含めない。
+- 同じ値を2回選ぶと `INVALID_REQUEST`。
+- `careNeeds` と `careNeedsOther` を同じリクエストで送るとき、`careNeeds` に `other` がなければ `careNeedsOther` は送れない（`INVALID_REQUEST`）。
+- `careNeeds` だけを送り、`other` が含まれていなければ、保存済みの `careNeedsOther` は消える。`careNeedsOther` だけを送るときは、保存済みの `careNeeds` に `other` が含まれている必要がある。
+
+#### 年齢区分（`ageGroup`）
+
 - 年齢区分は保存しない。事前登録から災害までの間に区分が変わるため、リクエスト時点の日本時間の年月で計算する。年齢は月単位で数え、生まれた月を迎えたら1つ上がる。
 
   | `ageGroup` | 年齢 |
@@ -212,7 +234,9 @@ Request: `{ "name": "2026年11月 ○○地震" }`
   | `adult` | 13〜64歳 |
   | `elderly` | 65歳以上 |
 
-- `note` には健康に関する情報が入りうるので、本人の世帯（`/me/...`）と管理者APIにしか返さない。
+#### 公開範囲
+
+`careNeeds` と `careNeedsOther` には健康に関する情報が入りうるので、本人の世帯（`/me/...`）と管理者APIにしか返さない。
 
 ### `PUT /users/:userId`
 
@@ -225,7 +249,7 @@ Request:
   "name": "山田太郎",
   "gender": "male",
   "birthYearMonth": "1985-04",
-  "needsCare": false
+  "careNeeds": []
 }
 ```
 
@@ -236,8 +260,8 @@ Request:
   "householdId": "0193...",
   "gender": "male",
   "birthYearMonth": "1985-04",
-  "needsCare": false,
-  "note": null,
+  "careNeeds": [],
+  "careNeedsOther": null,
   "ageGroup": "adult"
 }
 ```
@@ -258,8 +282,8 @@ Request:
       "hasDevice": true,
       "gender": "male",
       "birthYearMonth": "1985-04",
-      "needsCare": false,
-      "note": null,
+      "careNeeds": [],
+      "careNeedsOther": null,
       "ageGroup": "adult"
     },
     {
@@ -268,8 +292,8 @@ Request:
       "hasDevice": false,
       "gender": "female",
       "birthYearMonth": "2024-05",
-      "needsCare": false,
-      "note": "ミルクアレルギー",
+      "careNeeds": ["food_allergy", "other"],
+      "careNeedsOther": "心臓の持病で通院中",
       "ageGroup": "infant"
     }
   ]
@@ -288,7 +312,7 @@ Response: 作成したユーザー（`PUT /users/:userId` のレスポンスと�
 
 自分を含む、同じ世帯のメンバーの名前と属性を編集する。端末を持つメンバーも編集できる。
 
-Request: `{ "needsCare": true, "note": "車いすを使用" }`（すべて任意。`name` は `null` にできない）
+Request: `{ "careNeeds": ["mobility"] }`（すべて任意。`name` は `null` にできない）
 
 Response: 編集後のユーザー
 
@@ -320,7 +344,7 @@ Request:
 {
   "userIds": ["<自分のid>", "<世帯メンバーのid>"],
   "attributes": [
-    { "userId": "<世帯メンバーのid>", "gender": "female", "birthYearMonth": "1950-08", "needsCare": true }
+    { "userId": "<世帯メンバーのid>", "gender": "female", "birthYearMonth": "1950-08", "careNeeds": ["mobility"] }
   ]
 }
 ```
@@ -421,7 +445,7 @@ Response: 更新後のチェックイン
 
 - activeな災害のチェックインだけを、到着順（`checkedInAt` の昇順）で返す。
 - activeな災害がなければ、エラーにせず空の一覧を返す。
-- `user` には属性（`note` を含む）が入る。属性の保存を実装するまでは `null`。
+- `user` には属性（`careNeeds`・`careNeedsOther` を含む）が入る。属性の保存を実装するまでは `null`。
 
 ```json
 {
@@ -434,8 +458,8 @@ Response: 更新後のチェックイン
         "householdId": "0193...",
         "gender": "male",
         "birthYearMonth": "1985-04",
-        "needsCare": false,
-        "note": null,
+        "careNeeds": [],
+        "careNeedsOther": null,
         "ageGroup": "adult"
       },
       "checkedInAt": "2026-11-03T13:30:00+09:00",
@@ -454,11 +478,17 @@ activeな災害で、いま避難所に滞在している（チェックアウ�
   "total": 132,
   "byAgeGroup": { "infant": 4, "child": 18, "adult": 70, "elderly": 30, "unknown": 10 },
   "byGender": { "male": 60, "female": 58, "other": 1, "unanswered": 3, "unknown": 10 },
-  "needsCare": 12
+  "byCareNeed": {
+    "mobility": 6, "nursing_care": 3, "pregnancy": 2, "food_allergy": 5,
+    "medical": 4, "visual": 1, "hearing": 1, "other": 2
+  },
+  "withCareNeeds": 18,
+  "careNeedsUnknown": 25
 }
 ```
 
-`unknown` はその項目が未入力の人数。
+- `unknown` / `careNeedsUnknown` はその項目が未入力の人数。
+- `byCareNeed` は1人が複数を選べるので、合計は `total` と一致しない。配慮が必要な人の数は `withCareNeeds` を使う。
 
 ### `POST /admin/shelters/:shelterId/checkins`（優先度低）
 

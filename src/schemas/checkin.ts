@@ -1,7 +1,12 @@
 import { z } from "@hono/zod-openapi";
 import { DateTime, itemsOf, Name, Uuid } from "./common.js";
 import { ShelterRef } from "./shelter.js";
-import { MemberAttributesInput, User, UserRef } from "./user.js";
+import {
+  checkCareNeedsOther,
+  MemberAttributesInput,
+  User,
+  UserRef,
+} from "./user.js";
 
 export const Checkin = z
   .object({
@@ -21,7 +26,9 @@ export const CheckinRequest = z
         "チェックインする利用者。自分と同じ世帯のメンバーのみ指定できる。省略時は自分（X-User-Id）のみ",
     }),
     attributes: z
-      .array(MemberAttributesInput.extend({ userId: Uuid }))
+      .array(
+        checkCareNeedsOther(MemberAttributesInput.extend({ userId: Uuid })),
+      )
       .min(1)
       .optional()
       .openapi({
@@ -100,8 +107,26 @@ export const ShelterOccupantSummary = z
       unanswered: count,
       unknown: count.openapi({ description: "性別が未入力" }),
     }),
-    needsCare: count.openapi({
-      description: "要配慮者（needsCare が true）の人数",
+    byCareNeed: z
+      .object({
+        mobility: count,
+        nursing_care: count,
+        pregnancy: count,
+        food_allergy: count,
+        medical: count,
+        visual: count,
+        hearing: count,
+        other: count,
+      })
+      .openapi({
+        description:
+          "配慮の種類ごとの人数。1人が複数を選べるので、合計は total と一致しない",
+      }),
+    withCareNeeds: count.openapi({
+      description: "配慮の種類を1つ以上選んだ人数",
+    }),
+    careNeedsUnknown: count.openapi({
+      description: "配慮の有無が未入力（careNeeds が null）の人数",
     }),
   })
   .openapi("ShelterOccupantSummary");

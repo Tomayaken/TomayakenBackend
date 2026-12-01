@@ -113,12 +113,12 @@ describe("PUT /api/v1/users/:userId", () => {
     expect(Object.keys((await res.json()) as object).sort()).toEqual([
       "ageGroup",
       "birthYearMonth",
+      "careNeeds",
+      "careNeedsOther",
       "gender",
       "householdId",
       "id",
       "name",
-      "needsCare",
-      "note",
     ]);
   });
 
@@ -151,8 +151,8 @@ describe("世帯の API（登録 → 家族の追加 → 世帯の取得）", ()
     const noAttributes = {
       gender: null,
       birthYearMonth: null,
-      needsCare: null,
-      note: null,
+      careNeeds: null,
+      careNeedsOther: null,
       ageGroup: null,
     };
     expect(await res.json()).toEqual({

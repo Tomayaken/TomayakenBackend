@@ -190,13 +190,43 @@ describe("利用者の属性（PUT /users/:userId）", () => {
     expect(res.status).toBe(400);
   });
 
+  it.each([
+    ["重複", { careNeeds: ["mobility", "mobility"] }],
+    ["決められた値でない", { careNeeds: ["wheelchair"] }],
+    [
+      "other なしで自由記述",
+      { careNeeds: ["mobility"], careNeedsOther: "ペースメーカー" },
+    ],
+    ["配慮なしで自由記述", { careNeeds: [], careNeedsOther: "ペースメーカー" }],
+    [
+      "自由記述が長すぎる",
+      { careNeeds: ["other"], careNeedsOther: "あ".repeat(101) },
+    ],
+  ])("配慮の種類が不正なら INVALID_REQUEST（%s）", async (_, attributes) => {
+    const res = await putUser({ name: "山田太郎", ...attributes });
+    expect(res.status).toBe(400);
+  });
+
+  it.each([
+    [
+      "other と自由記述",
+      { careNeeds: ["other"], careNeedsOther: "ペースメーカー" },
+    ],
+    // careNeeds を省略したときは、保存済みの値と照らすので検証はサーバーの実装で行う
+    ["自由記述だけ", { careNeedsOther: "ペースメーカー" }],
+    ["配慮なし", { careNeeds: [], careNeedsOther: null }],
+  ])("配慮の種類が正しければ検証を通る（%s）", async (_, attributes) => {
+    const res = await putUser({ name: "山田太郎", ...attributes });
+    expect(res.status).toBe(501);
+  });
+
   it("属性を送ると、保存を実装するまでは NOT_IMPLEMENTED", async () => {
     const res = await putUser({
       name: "山田太郎",
       gender: "female",
       birthYearMonth: "1990-04",
-      needsCare: false,
-      note: null,
+      careNeeds: ["mobility", "food_allergy"],
+      careNeedsOther: null,
     });
     expect(res.status).toBe(501);
     expect(await res.json()).toMatchObject({

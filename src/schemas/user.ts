@@ -40,23 +40,64 @@ export const AgeGroup = z.enum(AGE_GROUPS).openapi({
   example: "infant",
 });
 
-const Note = z.string().trim().max(500).openapi({
-  description:
-    "備考（持病・服薬・必要な配慮など）。健康に関する情報が入りうるので、本人の世帯と管理者 API にしか返さない",
-  example: "ミルクアレルギー",
+export const CARE_NEEDS = [
+  "mobility",
+  "nursing_care",
+  "pregnancy",
+  "food_allergy",
+  "medical",
+  "visual",
+  "hearing",
+  "other",
+] as const;
+
+export const CareNeed = z.enum(CARE_NEEDS).openapi({
+  description: [
+    "必要な配慮の種類。",
+    "- mobility: 歩行が困難・車いす",
+    "- nursing_care: 介護が必要",
+    "- pregnancy: 妊娠中",
+    "- food_allergy: 食物アレルギー",
+    "- medical: 常用薬・医療機器（透析、在宅酸素など）",
+    "- visual: 目が不自由",
+    "- hearing: 耳が不自由",
+    "- other: その他（careNeedsOther に内容を書く）",
+    "",
+    "乳幼児・高齢者は birthYearMonth から分かるので、ここには含めない。",
+  ].join("\n"),
 });
 
-const NeedsCare = z.boolean().openapi({
-  description: "要配慮者か（持病・障害・妊娠など）",
-  example: false,
-});
+const CareNeeds = z
+  .array(CareNeed)
+  .refine((values) => new Set(values).size === values.length, {
+    message: "Must not contain duplicates.",
+  })
+  .openapi({
+    description:
+      "必要な配慮の種類（複数選択）。空の配列は「配慮は不要」、null は未入力",
+    example: ["mobility", "food_allergy"],
+  });
+
+const CareNeedsOther = z
+  .string()
+  .trim()
+  .min(1)
+  .max(100)
+  .openapi({
+    description: [
+      "careNeeds に other を選んだときの内容。other を選んでいなければ入力できない（INVALID_REQUEST）。",
+      "選択肢で答えられる内容を自由記述に書かせないため、自由記述はここだけにする。",
+      "健康に関する情報が入りうるので、本人の世帯と管理者 API にしか返さない。",
+    ].join("\n"),
+    example: "ペースメーカーを使用",
+  });
 
 /** 属性（保存された値）。未入力の項目は null */
 const attributeFields = {
   gender: Gender.nullable(),
   birthYearMonth: BirthYearMonth.nullable(),
-  needsCare: NeedsCare.nullable(),
-  note: Note.nullable(),
+  careNeeds: CareNeeds.nullable(),
+  careNeedsOther: CareNeedsOther.nullable(),
 };
 
 /** レスポンスの属性。保存された値と、そこから計算した年齢区分 */
@@ -69,8 +110,12 @@ export const MemberAttributesInput = z
   .object(attributeFields)
   .partial()
   .openapi("MemberAttributesInput", {
-    description:
-      "属性の入力。すべて任意。省略した項目は変えず、null を送るとその項目を消す",
+    description: [
+      "属性の入力。すべて任意。省略した項目は変えず、null を送るとその項目を消す。",
+      "- careNeeds と careNeedsOther を同じリクエストで送るとき、careNeeds に other がなければ careNeedsOther は送れない（INVALID_REQUEST）。",
+      "- careNeeds だけを送り、other が含まれていなければ、保存済みの careNeedsOther は消える。",
+      "- careNeedsOther だけを送るときは、保存済みの careNeeds に other が含まれている必要がある（実装時にサーバーで確かめる）。",
+    ].join("\n"),
   });
 
 export const User = z
@@ -92,21 +137,48 @@ export const HouseholdMember = UserRef.extend({
   ...attributeResponseFields,
 }).openapi("HouseholdMember");
 
-export const PutUserRequest = MemberAttributesInput.extend({
-  name: Name,
-}).openapi("PutUserRequest", {
+/**
+ * 同じリクエストで careNeeds と careNeedsOther を送るとき、
+ * careNeeds に other がなければ careNeedsOther は受け付けない。
+ * Zod 4 では検証を付けたオブジェクトを extend できないので、各リクエストの最後に付ける。
+ */
+export function checkCareNeedsOther<
+  T extends z.ZodType<{
+    careNeeds?: string[] | null;
+    careNeedsOther?: string | null;
+  }>,
+>(schema: T) {
+  return schema.superRefine((value, ctx) => {
+    const { careNeeds, careNeedsOther } = value;
+    if (
+      careNeeds !== undefined &&
+      careNeedsOther != null &&
+      !careNeeds?.includes("other")
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["careNeedsOther"],
+        message: 'Requires "other" in careNeeds.',
+      });
+    }
+  });
+}
+
+export const PutUserRequest = checkCareNeedsOther(
+  MemberAttributesInput.extend({ name: Name }),
+).openapi("PutUserRequest", {
   description: "name は必須。属性は任意で、省略した項目は変えない",
 });
 
-export const AddHouseholdMemberRequest = MemberAttributesInput.extend({
-  name: Name,
-}).openapi("AddHouseholdMemberRequest", {
+export const AddHouseholdMemberRequest = checkCareNeedsOther(
+  MemberAttributesInput.extend({ name: Name }),
+).openapi("AddHouseholdMemberRequest", {
   description: "name は必須。属性は任意",
 });
 
-export const UpdateHouseholdMemberRequest = MemberAttributesInput.extend({
-  name: Name.optional(),
-}).openapi("UpdateHouseholdMemberRequest", {
+export const UpdateHouseholdMemberRequest = checkCareNeedsOther(
+  MemberAttributesInput.extend({ name: Name.optional() }),
+).openapi("UpdateHouseholdMemberRequest", {
   description:
     "すべて任意。省略した項目は変えず、null を送るとその項目を消す（name は消せない）",
 });
@@ -129,7 +201,7 @@ export function hasAttributes(body: z.infer<typeof MemberAttributesInput>) {
 export const EMPTY_ATTRIBUTES = {
   gender: null,
   birthYearMonth: null,
-  needsCare: null,
-  note: null,
+  careNeeds: null,
+  careNeedsOther: null,
   ageGroup: null,
 } as const;
