@@ -23,7 +23,7 @@ Flutterアプリ (実機) ─────────┘
 ```
 
 - API Gateway / Lambda / RDS / CloudFront / S3 はローカル再現しない。エミュレーターも使用しない。
-- PostgreSQLは `compose.yaml` で起動する。`docker compose up` で、PostgreSQL・マイグレーションと seed・APIサーバーをまとめて起動することもできる（[README](../README.md#docker-だけで起動する)）。
+- PostgreSQLは `compose.yaml` で起動する。`docker compose up` で、PostgreSQL・マイグレーションと seed・APIサーバーをまとめて起動することもできる（[development.md](./development.md#docker-だけで起動する)）。
 - 初期データは `src/db/seed.ts` で投入する（避難所・物資・activeな災害）。
 - 実機のFlutterアプリから接続する場合は、同一LAN上の開発PCのIPを指定する。
 
@@ -32,7 +32,7 @@ Flutterアプリ (実機) ─────────┘
 - Vitest を使用する。
 - Serviceのテストは Docker の PostgreSQL に実接続して行う（DBはモックしない）。開発用DBとは別のテスト用DB（`tomayaken_test`）を使い、テストごとに全テーブルを空にする。
 - Routeは Hono の `app.request()` で主要な正常系・異常系を確認する。
-- 実行方法とテストの書き方は [README](../README.md#テストの書き方) を参照。
+- 実行方法とテストの書き方は [development.md](./development.md#テストの書き方) を参照。
 
 ## staging 環境
 
@@ -81,6 +81,23 @@ Client ──→ Cloudflare Workers (src/worker.ts) ──→ Hyperdrive ──�
    | `STAGING_DATABASE_URL` | Neon の接続文字列（マイグレーションに使う） |
 
 デプロイ先の URL は <https://tomayaken-backend-staging.fuyu28.workers.dev>。APIドキュメントは [/api/v1/docs](https://tomayaken-backend-staging.fuyu28.workers.dev/api/v1/docs) で見られる。
+
+### デプロイと運用
+
+```text
+dev に push（PR のマージ）
+  → Neon にマイグレーションを流す（npm run db:migrate）
+  → Cloudflare Workers にデプロイする（npm run deploy:staging）
+```
+
+- **いつ動くか**: `dev` への push のたび。Actions の画面から手動で動かすこともできる（`workflow_dispatch`）。
+- **同時に動いたとき**: デプロイは1つずつ順に行う。前のデプロイを途中で止めることはしない。
+- **使う Secrets**: GitHub の Environment `staging` に登録している（[初回のセットアップ](#初回のセットアップ) の 6）。
+- **失敗したとき**: マイグレーションで失敗した場合、デプロイは行われず、前のバージョンが動き続ける。ログは Actions の「Deploy staging」で見られる。
+- **前のバージョンに戻すとき**: `npx wrangler rollback` で、Workers を1つ前のバージョンに戻せる。ただし、DB のマイグレーションは戻らない。
+- **手元からデプロイするとき**: `npx wrangler login` のあとに `npm run deploy:staging` を実行する。マイグレーションは流れないので、スキーマを変えたときは先に流す。
+- **seed**: 自動では流さない。staging の DB を作り直したときは、手元から `DATABASE_URL="<Neon の接続文字列>" npm run db:seed` を流す。
+- **ネットワーク**: 大学など、外向きの 5432 番を止めているネットワークからは Neon につながらない。手元からマイグレーションや seed を流すときは、別のネットワーク（テザリングなど）を使う。
 
 ## 本番環境
 
