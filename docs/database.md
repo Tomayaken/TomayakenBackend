@@ -80,10 +80,10 @@
 | household_id | uuid | FK → households.id, NOT NULL | |
 | name | text | NOT NULL | |
 | has_device | boolean | NOT NULL, 既定 false | アプリから自分で登録した利用者（端末を持つ本人）なら true |
-| gender | text | CHECK (`male` / `female` / `other` / `unanswered`) | **追加予定（#31）**。未入力は NULL |
-| birth_year_month | text | CHECK (`YYYY-MM`) | **追加予定（#31）**。生まれた年月。年齢区分は保存せず計算する |
-| care_needs | text[] | 値は api.md の配慮の種類 | **追加予定（#31）**。空の配列は「配慮は不要」、NULL は未入力 |
-| care_needs_other | text | `care_needs` に `other` があるときだけ非NULL | **追加予定（#31）**。「その他」の内容（健康に関する情報が入りうる） |
+| gender | text | CHECK (`male` / `female` / `other` / `unanswered`) | 未入力は NULL |
+| birth_year_month | text | CHECK (`YYYY-MM`、1900-01以降) | 生まれた年月。年齢区分は保存せず計算する |
+| care_needs | text[] | 値は api.md の配慮の種類 | 空の配列は「配慮は不要」、NULL は未入力 |
+| care_needs_other | text | `other` があるときだけ非NULL、1〜100文字 | 「その他」の内容（健康に関する情報が入りうる） |
 | created_at | timestamptz | NOT NULL | |
 | updated_at | timestamptz | NOT NULL | |
 

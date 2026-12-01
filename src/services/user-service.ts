@@ -2,23 +2,33 @@ import { getDb } from "../db/client.js";
 import { AppError } from "../errors/app-error.js";
 import type { AuthUserRow, UserRow } from "../repositories/user-repository.js";
 import * as userRepository from "../repositories/user-repository.js";
+import { attributePatch, withAgeGroup } from "./member-attributes.js";
 
 export type User = UserRow;
-
-export type Household = {
-  id: string;
-  members: Pick<AuthUserRow, "id" | "name" | "hasDevice">[];
-};
 
 /**
  * アプリが生成したIDで利用者を登録する。すでにいれば名前だけを更新する（冪等）。
  * 新規のときは、その利用者だけの世帯も作る。
  */
-export async function putUser(id: string, name: string): Promise<User> {
+export async function putUser(
+  id: string,
+  name: string,
+  attributes: Partial<userRepository.Attributes> = {},
+) {
+  const now = new Date();
   return getDb().transaction(async (tx) => {
+    const save = async () => {
+      const current = await userRepository.lockUser(tx, id);
+      const row = await userRepository.updateMember(
+        tx,
+        id,
+        attributePatch(current, attributes),
+      );
+      return withAgeGroup(row, now);
+    };
     // 2回目以降（名前の更新）がほとんどなので、まず更新を試す
     const updated = await userRepository.updateAppUserName(tx, id, name);
-    if (updated) return updated;
+    if (updated) return save();
 
     // 新規。同じIDで同時に登録された場合に備えて upsert にし、
     // 先を越されていた（世帯が違う）ときは、使わなかった世帯を消す
@@ -39,7 +49,7 @@ export async function putUser(id: string, name: string): Promise<User> {
     if (user.householdId !== newHouseholdId) {
       await userRepository.deleteHousehold(tx, newHouseholdId);
     }
-    return user;
+    return save();
   });
 }
 
@@ -57,18 +67,17 @@ export async function findAppUser(id: string): Promise<User | undefined> {
 }
 
 /** user は userAuth が読んだ、リクエストした利用者 */
-export async function getHousehold(user: User): Promise<Household> {
+export async function getHousehold(user: User) {
+  const now = new Date();
   const members = await userRepository.findByHouseholdId(
     getDb(),
     user.householdId,
   );
   return {
     id: user.householdId,
-    members: members.map(({ id, name, hasDevice }) => ({
-      id,
-      name,
-      hasDevice,
-    })),
+    members: members.map(({ householdId, ...member }) =>
+      withAgeGroup(member, now),
+    ),
   };
 }
 
@@ -76,9 +85,13 @@ export async function getHousehold(user: User): Promise<Household> {
 export async function addHouseholdMember(
   user: User,
   name: string,
-): Promise<User> {
-  return userRepository.insertMember(getDb(), {
+  attributes: Partial<userRepository.Attributes> = {},
+) {
+  const now = new Date();
+  const member = await userRepository.insertMember(getDb(), {
     name,
     householdId: user.householdId,
+    ...attributePatch(undefined, attributes),
   });
+  return withAgeGroup(member, now);
 }
