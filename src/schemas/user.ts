@@ -1,19 +1,14 @@
 import { z } from "@hono/zod-openapi";
+import { AGE_GROUPS, currentYearMonth } from "../lib/age-group.js";
 import { Name, Uuid } from "./common.js";
 
 export const GENDERS = ["male", "female", "other", "unanswered"] as const;
-export const AGE_GROUPS = ["infant", "child", "adult", "elderly"] as const;
 
 export const Gender = z.enum(GENDERS).openapi({
   description:
     "性別。unanswered は本人が回答しないことを選んだ場合。まだ入力していない場合は null",
   example: "female",
 });
-
-/** 日本時間の現在の年月（YYYY-MM） */
-function currentYearMonth() {
-  return new Date(Date.now() + 9 * 60 * 60 * 1000).toISOString().slice(0, 7);
-}
 
 export const BirthYearMonth = z
   .string()
@@ -114,7 +109,7 @@ export const MemberAttributesInput = z
       "属性の入力。すべて任意。省略した項目は変えず、null を送るとその項目を消す。",
       "- careNeeds と careNeedsOther を同じリクエストで送るとき、careNeeds に other がなければ careNeedsOther は送れない（INVALID_REQUEST）。",
       "- careNeeds だけを送り、other が含まれていなければ、保存済みの careNeedsOther は消える。",
-      "- careNeedsOther だけを送るときは、保存済みの careNeeds に other が含まれている必要がある（実装時にサーバーで確かめる）。",
+      "- careNeedsOther に文字列だけを送るときは、保存済みの careNeeds に other が含まれている必要がある。",
     ].join("\n"),
   });
 
@@ -189,19 +184,3 @@ export const Household = z
     members: z.array(HouseholdMember),
   })
   .openapi("Household");
-
-/** リクエストに属性の項目が1つでも含まれているか */
-export function hasAttributes(body: z.infer<typeof MemberAttributesInput>) {
-  return Object.keys(attributeFields).some(
-    (key) => body[key as keyof typeof body] !== undefined,
-  );
-}
-
-/** 属性をまだ保存していない間のレスポンス（#31 で実装するまで） */
-export const EMPTY_ATTRIBUTES = {
-  gender: null,
-  birthYearMonth: null,
-  careNeeds: null,
-  careNeedsOther: null,
-  ageGroup: null,
-} as const;

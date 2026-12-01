@@ -1,6 +1,7 @@
 import { and, asc, eq, inArray, isNull, type SQL } from "drizzle-orm";
 import type { Executor } from "../db/client.js";
 import { checkins, disasters, shelters, users } from "../db/schema.js";
+import { type Attributes, attributeColumns } from "./user-repository.js";
 
 const checkinFields = {
   id: checkins.id,
@@ -22,7 +23,7 @@ export type CheckinRow = {
 
 export type ShelterCheckinRow = {
   id: string;
-  user: { id: string; name: string; householdId: string };
+  user: { id: string; name: string; householdId: string } & Attributes;
   checkedInAt: Date;
   checkedOutAt: Date | null;
 };
@@ -48,6 +49,7 @@ export async function findByShelterInActiveDisaster(
         id: users.id,
         name: users.name,
         householdId: users.householdId,
+        ...attributeColumns,
       },
       checkedInAt: checkins.checkedInAt,
       checkedOutAt: checkins.checkedOutAt,

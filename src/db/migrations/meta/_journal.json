@@ -22,6 +22,13 @@
       "when": 1795494035543,
       "tag": "0002_users_has_device",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1796103315112,
+      "tag": "0003_common_lila_cheney",
+      "breakpoints": true
     }
   ]
 }

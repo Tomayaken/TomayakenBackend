@@ -10,7 +10,6 @@ import {
 } from "../../schemas/checkin.js";
 import { errorResponses, jsonBody, jsonContent } from "../../schemas/common.js";
 import { CheckinIdParam, ShelterIdParam } from "../../schemas/params.js";
-import { EMPTY_ATTRIBUTES } from "../../schemas/user.js";
 import * as checkinService from "../../services/checkin-service.js";
 import { adminSecurity, createRouter } from "../router.js";
 
@@ -20,8 +19,7 @@ const listCheckins = createRoute({
   path: "/admin/shelters/{shelterId}/checkins",
   tags: ["Admin"],
   summary: "避難者一覧",
-  description:
-    "user に属性（備考を含む）を含める。属性の保存は未実装（#31）なので、属性は null を返す。",
+  description: "user に保存済みの属性と年齢区分を含める。",
   security: adminSecurity,
   request: { params: ShelterIdParam, query: AdminCheckinQuery },
   responses: {
@@ -40,7 +38,6 @@ const getOccupantSummary = createRoute({
     "activeな災害で、いま避難所に滞在している（チェックアウトしていない）人を、年齢区分・性別ごとに数える。",
     "- 年齢区分はリクエスト時点の日本時間の年月で計算する。",
     "- activeな災害がなければ、エラーにせずすべて 0 を返す。",
-    "- 未実装（#31）。501 NOT_IMPLEMENTED を返す。",
   ].join("\n"),
   security: adminSecurity,
   request: { params: ShelterIdParam },
@@ -98,18 +95,12 @@ export const adminCheckinRoutes = createRouter()
     const items = await checkinService.listShelterCheckins(shelterId, {
       activeOnly: status === "active",
     });
-    // TODO(#31): 保存した属性を返す
-    return c.json(
-      {
-        items: items.map((item) => ({
-          ...item,
-          user: { ...item.user, ...EMPTY_ATTRIBUTES },
-        })),
-      },
-      200,
-    );
+    return c.json({ items }, 200);
   })
-  .openapi(getOccupantSummary, () => notImplemented())
+  .openapi(getOccupantSummary, async (c) => {
+    const { shelterId } = c.req.valid("param");
+    return c.json(await checkinService.getOccupantSummary(shelterId), 200);
+  })
   .openapi(proxyCheckin, () => notImplemented())
   .openapi(proxyCheckout, async (c) => {
     const { checkinId } = c.req.valid("param");

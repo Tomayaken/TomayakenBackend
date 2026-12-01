@@ -498,7 +498,7 @@
             "example": "ペースメーカーを使用"
           }
         },
-        "description": "属性の入力。すべて任意。省略した項目は変えず、null を送るとその項目を消す。\n- careNeeds と careNeedsOther を同じリクエストで送るとき、careNeeds に other がなければ careNeedsOther は送れない（INVALID_REQUEST）。\n- careNeeds だけを送り、other が含まれていなければ、保存済みの careNeedsOther は消える。\n- careNeedsOther だけを送るときは、保存済みの careNeeds に other が含まれている必要がある（実装時にサーバーで確かめる）。"
+        "description": "属性の入力。すべて任意。省略した項目は変えず、null を送るとその項目を消す。\n- careNeeds と careNeedsOther を同じリクエストで送るとき、careNeeds に other がなければ careNeedsOther は送れない（INVALID_REQUEST）。\n- careNeeds だけを送り、other が含まれていなければ、保存済みの careNeedsOther は消える。\n- careNeedsOther に文字列だけを送るときは、保存済みの careNeeds に other が含まれている必要がある。"
       },
       "Household": {
         "type": "object",
@@ -826,7 +826,7 @@
                   ]
                 }
               ],
-              "description": "属性の入力。すべて任意。省略した項目は変えず、null を送るとその項目を消す。\n- careNeeds と careNeedsOther を同じリクエストで送るとき、careNeeds に other がなければ careNeedsOther は送れない（INVALID_REQUEST）。\n- careNeeds だけを送り、other が含まれていなければ、保存済みの careNeedsOther は消える。\n- careNeedsOther だけを送るときは、保存済みの careNeeds に other が含まれている必要がある（実装時にサーバーで確かめる）。"
+              "description": "属性の入力。すべて任意。省略した項目は変えず、null を送るとその項目を消す。\n- careNeeds と careNeedsOther を同じリクエストで送るとき、careNeeds に other がなければ careNeedsOther は送れない（INVALID_REQUEST）。\n- careNeeds だけを送り、other が含まれていなければ、保存済みの careNeedsOther は消える。\n- careNeedsOther に文字列だけを送るときは、保存済みの careNeeds に other が含まれている必要がある。"
             },
             "minItems": 1,
             "description": "事前に属性を登録していない人の属性を、チェックインと同時に登録する。任意。\n- 指定できるのは、このリクエストでチェックインする利用者だけ。同じ userId を2回指定すると INVALID_REQUEST。\n- PATCH /me/household/members/{userId} と同じく、利用者の属性として保存する。省略した項目は変えず、null を送るとその項目を消す。\n- チェックイン全体と同じトランザクションで処理し、チェックインが失敗したら属性も保存しない。"
@@ -1462,7 +1462,7 @@
         ],
         "security": [],
         "summary": "利用者登録・名前と属性の更新",
-        "description": "アプリが初回起動時に生成したUUIDで利用者を登録する。冪等で、既存なら名前と属性を更新する。新規作成時はその利用者だけの世帯を同時に作る。X-User-Id は不要。\n- 属性は任意。省略した項目は変えず、null を送るとその項目を消す。\n- 端末を持たない家族（POST /me/household/members で追加した人）のIDは 403 FORBIDDEN。\n- 属性の保存は未実装（#31）。属性を送ると 501 NOT_IMPLEMENTED、レスポンスの属性は null。",
+        "description": "アプリが初回起動時に生成したUUIDで利用者を登録する。冪等で、既存なら名前と属性を更新する。新規作成時はその利用者だけの世帯を同時に作る。X-User-Id は不要。\n- 属性は任意。省略した項目は変えず、null を送るとその項目を消す。\n- 端末を持たない家族（POST /me/household/members で追加した人）のIDは 403 FORBIDDEN。\n- この認証不要のAPIでは careNeeds と careNeedsOther は null を返す。保存値は世帯APIで取得する。",
         "parameters": [
           {
             "schema": {
@@ -1536,7 +1536,7 @@
           "User"
         ],
         "summary": "自分の世帯とメンバー",
-        "description": "メンバーは登録順。属性の保存は未実装（#31）なので、属性は null を返す。",
+        "description": "メンバーは登録順。",
         "security": [
           {
             "UserId": []
@@ -1583,7 +1583,7 @@
           "User"
         ],
         "summary": "端末を持たない家族を世帯に追加",
-        "description": "IDはサーバーが生成する。アプリを入れたときに、スマホを持たない家族の分も属性と一緒に登録しておく想定。\n- 属性は任意。\n- 属性の保存は未実装（#31）。属性を送ると 501 NOT_IMPLEMENTED、レスポンスの属性は null。",
+        "description": "IDはサーバーが生成する。アプリを入れたときに、スマホを持たない家族の分も属性と一緒に登録しておく想定。\n- 属性は任意。",
         "security": [
           {
             "UserId": []
@@ -1650,7 +1650,7 @@
           "User"
         ],
         "summary": "世帯メンバーの名前・属性を編集",
-        "description": "自分を含む、同じ世帯のメンバーの名前と属性を編集する。端末を持つメンバーも編集できる。\n- 省略した項目は変えず、null を送るとその項目を消す（name は消せない）。\n- 別の世帯の利用者は 403 FORBIDDEN。\n- 未実装（#31）。501 NOT_IMPLEMENTED を返す。",
+        "description": "自分を含む、同じ世帯のメンバーの名前と属性を編集する。端末を持つメンバーも編集できる。\n- 省略した項目は変えず、null を送るとその項目を消す（name は消せない）。\n- 別の世帯の利用者は 403 FORBIDDEN。",
         "security": [
           {
             "UserId": []
@@ -1747,7 +1747,7 @@
           "User"
         ],
         "summary": "端末を持たない家族を世帯から外す",
-        "description": "外せるのは、POST /me/household/members で追加した端末を持たない家族（hasDevice が false）だけ。\n- 端末を持つメンバーや自分、別の世帯の利用者は 403 FORBIDDEN。\n- 避難所に滞在中（チェックアウトしていない）なら 409 MEMBER_CHECKED_IN。先にチェックアウトする。\n- 過去のチェックインの記録は残す。\n- 未実装（#31）。501 NOT_IMPLEMENTED を返す。",
+        "description": "外せるのは、POST /me/household/members で追加した端末を持たない家族（hasDevice が false）だけ。\n- 端末を持つメンバーや自分、別の世帯の利用者は 403 FORBIDDEN。\n- 避難所に滞在中（チェックアウトしていない）なら 409 MEMBER_CHECKED_IN。先にチェックアウトする。\n- 過去のチェックインの記録は残す。",
         "security": [
           {
             "UserId": []
@@ -1893,7 +1893,7 @@
           "CheckIn"
         ],
         "summary": "チェックイン（世帯まとめて可）",
-        "description": "全員分を1トランザクションで処理する。\n- 同じ避難所に滞在中のユーザーは既存のチェックインを返す（冪等）。\n- 別の避難所に滞在中のユーザーが1人でもいれば、全体を取り消して ALREADY_CHECKED_IN を返す。details.conflicts に対象ユーザーと滞在先（CheckinConflict の配列）が入る。\n- チェックインはactiveな災害に自動で紐づく。\n- attributes で、事前に登録していない人の属性を同時に登録できる。属性の保存は未実装（#31）で、attributes を送ると 501 NOT_IMPLEMENTED。",
+        "description": "全員分を1トランザクションで処理する。\n- 同じ避難所に滞在中のユーザーは既存のチェックインを返す（冪等）。\n- 別の避難所に滞在中のユーザーが1人でもいれば、全体を取り消して ALREADY_CHECKED_IN を返す。details.conflicts に対象ユーザーと滞在先（CheckinConflict の配列）が入る。\n- チェックインはactiveな災害に自動で紐づく。\n- attributes でチェックイン対象者の属性を同じトランザクション内で保存する。",
         "security": [
           {
             "UserId": []
@@ -2100,7 +2100,7 @@
           "Admin"
         ],
         "summary": "避難者一覧",
-        "description": "user に属性（備考を含む）を含める。属性の保存は未実装（#31）なので、属性は null を返す。",
+        "description": "user に保存済みの属性と年齢区分を含める。",
         "security": [
           {
             "AdminToken": []
@@ -2289,7 +2289,7 @@
           "Admin"
         ],
         "summary": "滞在者の属性別の人数",
-        "description": "activeな災害で、いま避難所に滞在している（チェックアウトしていない）人を、年齢区分・性別ごとに数える。\n- 年齢区分はリクエスト時点の日本時間の年月で計算する。\n- activeな災害がなければ、エラーにせずすべて 0 を返す。\n- 未実装（#31）。501 NOT_IMPLEMENTED を返す。",
+        "description": "activeな災害で、いま避難所に滞在している（チェックアウトしていない）人を、年齢区分・性別ごとに数える。\n- 年齢区分はリクエスト時点の日本時間の年月で計算する。\n- activeな災害がなければ、エラーにせずすべて 0 を返す。",
         "security": [
           {
             "AdminToken": []

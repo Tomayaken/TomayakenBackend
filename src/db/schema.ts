@@ -90,10 +90,39 @@ export const users = pgTable(
     // アプリから自分で登録した利用者（端末を持つ本人）なら true。
     // 世帯に追加された家族・代理登録は false で、X-User-Id として使えない
     hasDevice: boolean("has_device").notNull().default(false),
+    gender: text("gender", { enum: ["male", "female", "other", "unanswered"] }),
+    birthYearMonth: text("birth_year_month"),
+    careNeeds: text("care_needs", {
+      enum: [
+        "mobility",
+        "nursing_care",
+        "pregnancy",
+        "food_allergy",
+        "medical",
+        "visual",
+        "hearing",
+        "other",
+      ],
+    }).array(),
+    careNeedsOther: text("care_needs_other"),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
-  (t) => [index("users_household_id_idx").on(t.householdId)],
+  (t) => [
+    index("users_household_id_idx").on(t.householdId),
+    check(
+      "users_gender_check",
+      sql`${t.gender} in ('male', 'female', 'other', 'unanswered')`,
+    ),
+    check(
+      "users_birth_year_month_check",
+      sql`${t.birthYearMonth} ~ '^[0-9]{4}-(0[1-9]|1[0-2])$' and ${t.birthYearMonth} >= '1900-01'`,
+    ),
+    check(
+      "users_care_needs_other_check",
+      sql`${t.careNeedsOther} is null or (coalesce('other' = any(${t.careNeeds}), false) and char_length(${t.careNeedsOther}) between 1 and 100)`,
+    ),
+  ],
 );
 
 export const checkins = pgTable(
