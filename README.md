@@ -2,6 +2,19 @@
 
 避難所DX のバックエンド。設計書は [docs/](./docs/README.md) を参照。
 
+## staging 環境
+
+`dev` ブランチの最新が、Cloudflare Workers の staging 環境で動いている。管理画面やアプリを開発するときは、バックエンドをローカルで起動せずにこちらを使える。
+
+| | URL |
+| --- | --- |
+| API のベース URL | <https://tomayaken-backend-staging.fuyu28.workers.dev/api/v1> |
+| APIドキュメント（Swagger UI） | <https://tomayaken-backend-staging.fuyu28.workers.dev/api/v1/docs> |
+
+- `dev` に push されると、自動でマイグレーションとデプロイが行われる。
+- 管理者APIのトークン（`ADMIN_TOKEN`）は、ローカルとは別の値を使う。必要な人はメンテナーに聞く。
+- 構成と初回のセットアップ手順は [docs/infrastructure.md](./docs/infrastructure.md#staging-環境) を参照。
+
 ## 起動のしかた
 
 ローカルでの起動のしかたは2通りある。目的に合わせてどちらかを選ぶ。
