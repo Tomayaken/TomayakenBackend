@@ -220,6 +220,31 @@ GitHub Actions（`.github/workflows/ci.yml`）で、PR と main への push ご�
 | Lint / Typecheck / Test | `biome ci`、型チェック、DBを使わないテスト、`docs/openapi.json` が最新か、スキーマの変更にマイグレーションが揃っているか |
 | Migrate / Seed / DB Test | PostgreSQL 17 のサービスコンテナに対して、マイグレーションを適用し、seed を2回流す。そのあとDBに実際につなぐテストを流す |
 
+## CD（staging へのデプロイ）
+
+GitHub Actions（`.github/workflows/deploy-staging.yml`）で、`dev` ブランチの最新を [staging 環境](#staging-環境) にデプロイする。
+
+```text
+dev に push（PR のマージ）
+  → Neon にマイグレーションを流す（npm run db:migrate）
+  → Cloudflare Workers にデプロイする（npm run deploy:staging）
+```
+
+- **いつ動くか**: `dev` への push のたび。Actions の画面から手動で動かすこともできる（`workflow_dispatch`）。
+- **同時に動いたとき**: デプロイは1つずつ順に行う。前のデプロイを途中で止めることはしない。
+- **seed**: 自動では流さない。staging の DB を作り直したときは、手元から `DATABASE_URL="<Neon の接続文字列>" npm run db:seed` を流す。大学など 5432 番を止めているネットワークでは Neon につながらない。
+- **使う Secrets**: GitHub の Environment `staging` に登録している。
+
+  | Secret | 内容 |
+  | --- | --- |
+  | `CLOUDFLARE_API_TOKEN` | Cloudflare の API トークン（Workers の編集権限） |
+  | `CLOUDFLARE_ACCOUNT_ID` | Cloudflare のアカウント ID |
+  | `STAGING_DATABASE_URL` | Neon の接続文字列（マイグレーションに使う） |
+
+- **失敗したとき**: マイグレーションで失敗した場合、デプロイは行われず、前のバージョンが動き続ける。ログは Actions の「Deploy staging」で見られる。
+- **前のバージョンに戻すとき**: `npx wrangler rollback` で、Workers を1つ前のバージョンに戻せる。ただし、DB のマイグレーションは戻らない。
+- **手元からデプロイするとき**: `npx wrangler login` のあとに `npm run deploy:staging` を実行する。マイグレーションは流れないので、スキーマを変えたときは先に流す。
+
 ## 初期データ（seed）
 
 IDは固定値なので、DBを作り直しても変わらない。
