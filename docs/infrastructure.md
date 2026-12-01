@@ -90,7 +90,7 @@ dev に push（PR のマージ）
   → Cloudflare Workers にデプロイする（npm run deploy:staging）
 ```
 
-- **いつ動くか**: `dev` への push のたび。Actions の画面から手動で動かすこともできる（`workflow_dispatch`）。
+- **いつ動くか**: `dev` への push のたび。ただし、Markdown・`docs/`・`explainers/` だけの変更では動かない。Actions の画面から手動で動かすこともできる（`workflow_dispatch`）。
 - **同時に動いたとき**: デプロイは1つずつ順に行う。前のデプロイを途中で止めることはしない。
 - **使う Secrets**: GitHub の Environment `staging` に登録している（[初回のセットアップ](#初回のセットアップ) の 6）。
 - **失敗したとき**: マイグレーションで失敗した場合、デプロイは行われず、前のバージョンが動き続ける。ログは Actions の「Deploy staging」で見られる。

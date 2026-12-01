@@ -1,9 +1,17 @@
 name: CI
 
 on:
+  # Markdown だけの変更では流さない。
+  # docs/openapi.json は「最新か」を検査するので、docs/ ごとは除外しない
   pull_request:
+    paths-ignore:
+      - "**.md"
+      - "explainers/**"
   push:
     branches: [main]
+    paths-ignore:
+      - "**.md"
+      - "explainers/**"
 
 concurrency:
   group: ci-${{ github.ref }}

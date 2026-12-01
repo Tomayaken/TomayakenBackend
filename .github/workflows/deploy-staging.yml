@@ -5,6 +5,12 @@ name: Deploy staging
 on:
   push:
     branches: [dev]
+    # ドキュメントだけの変更ではデプロイしない。
+    # docs/openapi.json もサーバーの動作には使わない（サーバーは起動時に仕様を作る）
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+      - "explainers/**"
   workflow_dispatch:
 
 concurrency:
