@@ -49,7 +49,7 @@ Client ──→ Cloudflare Workers (src/worker.ts) ──→ Hyperdrive ──�
 
 ### 初回のセットアップ
 
-1. [Neon](https://neon.tech/) でプロジェクトを作る（リージョンは AWS Asia Pacific (Tokyo)）。接続文字列は、pooler ではない直接接続のもの（ホスト名に `-pooler` が付かないもの）を使う。
+1. [Neon](https://neon.tech/) でプロジェクトを作る（リージョンは AWS Asia Pacific 1 (Singapore)）。接続文字列は、pooler ではない直接接続のもの（ホスト名に `-pooler` が付かないもの）を使う。
 2. Wrangler で Cloudflare にログインし、Hyperdrive を作る。staging では書き込んだ直後に一覧を読むことが多いので、キャッシュは切る。
 
    ```sh

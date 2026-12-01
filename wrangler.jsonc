@@ -14,8 +14,8 @@
   "hyperdrive": [
     {
       "binding": "HYPERDRIVE",
-      // `npx wrangler hyperdrive create` で作った Hyperdrive の ID に置き換える
-      "id": "REPLACE_WITH_HYPERDRIVE_ID",
+      // Hyperdrive「tomayaken-staging」（`npx wrangler hyperdrive list` で確認できる）
+      "id": "ff220437687f48648db538c19f85aa4c",
       // `wrangler dev` で使うローカルのDB
       "localConnectionString": "postgresql://tomayaken:tomayaken@localhost:5432/tomayaken"
     }
