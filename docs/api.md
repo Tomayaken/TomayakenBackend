@@ -56,9 +56,11 @@
 
 | Method | Path | 概要 | 利用 |
 | --- | --- | --- | --- |
-| PUT | `/users/:userId` | 利用者登録・名前更新（※`X-User-Id`不要） | App |
+| PUT | `/users/:userId` | 利用者登録・名前と属性の更新（※`X-User-Id`不要） | App |
 | GET | `/me/household` | 自分の世帯とメンバー | App |
 | POST | `/me/household/members` | 端末を持たない家族を世帯に追加 | App |
+| PATCH | `/me/household/members/:userId` | 世帯メンバーの名前・属性を編集（未実装） | App |
+| DELETE | `/me/household/members/:userId` | 端末を持たない家族を世帯から外す（未実装） | App |
 | GET | `/me/checkins` | 世帯メンバー全員の現在のチェックイン状態 | App |
 | POST | `/shelters/:shelterId/checkins` | チェックイン（世帯まとめて可） | App |
 | POST | `/checkins/:checkinId/checkout` | チェックアウト（世帯メンバー分も可） | App |
@@ -68,6 +70,7 @@
 | Method | Path | 概要 | 利用 |
 | --- | --- | --- | --- |
 | GET | `/admin/shelters/:shelterId/checkins` | 避難者一覧 | Admin |
+| GET | `/admin/shelters/:shelterId/checkins/summary` | 滞在者の属性別の人数（未実装） | Admin |
 | POST | `/admin/shelters/:shelterId/checkins` | 代理チェックイン（優先度低） | Admin |
 | POST | `/admin/checkins/:checkinId/checkout` | 代理チェックアウト | Admin |
 | POST | `/admin/shelters/:shelterId/supplies/:supplyId/in` | 入庫 | Admin |
@@ -184,17 +187,82 @@ Request: `{ "name": "2026年11月 ○○地震" }`
 
 ## User / Household
 
+### 属性
+
+物資の必要量や必要な対応を判断するために、世帯メンバーごとに属性を持つ（#31）。アプリを入れたときに、本人とスマホを持たない家族の分を事前に登録しておく。災害時には、位置を送ってきた端末の世帯から属性を引けるので、到着前の人の属性も到着予測で使える。事前に登録していない人の分は、チェックイン時にも入力できる。
+
+> 属性の保存は未実装。仕様だけ先に定義しており、属性を送ると `501 NOT_IMPLEMENTED`、レスポンスの属性はすべて `null` になる。
+
+| 項目 | 値 | 説明 |
+| --- | --- | --- |
+| `gender` | `male` / `female` / `other` / `unanswered` | `unanswered` は本人が回答しないことを選んだ場合 |
+| `birthYearMonth` | `"2024-05"`（YYYY-MM） | 生まれた年月。日は持たない。1900-01〜今月 |
+| `careNeeds` | 配慮の種類の配列（下表） | 複数選択。空の配列は「配慮は不要」、`null` は未入力 |
+| `careNeedsOther` | string（100字まで） | `careNeeds` に `other` を選んだときだけ入力できる |
+| `ageGroup` | `infant` / `child` / `adult` / `elderly` | **読み取り専用**。`birthYearMonth` から計算する |
+
+- すべて任意。まだ入力していない項目は `null` を返す。
+- 入力では、省略した項目は変えず、`null` を送るとその項目を消す。
+
+#### 配慮の種類（`careNeeds`）
+
+| 値 | 内容 |
+| --- | --- |
+| `mobility` | 歩行が困難・車いす |
+| `nursing_care` | 介護が必要 |
+| `pregnancy` | 妊娠中 |
+| `food_allergy` | 食物アレルギー |
+| `medical` | 常用薬・医療機器（透析、在宅酸素など） |
+| `visual` | 目が不自由 |
+| `hearing` | 耳が不自由 |
+| `other` | その他（`careNeedsOther` に内容を書く） |
+
+- 自由記述の欄を一般の備考にすると、選択肢で答えられる内容（「車いす」「卵アレルギー」など）まで書かれ、集計や物資の計算に使えなくなる。そのため選択式を基本にし、自由記述は「その他」のときだけにする。「その他」に多く書かれる内容は、選択肢に足していく。
+- 乳幼児・高齢者は `birthYearMonth` から分かるので、選択肢に含めない。
+- 同じ値を2回選ぶと `INVALID_REQUEST`。
+- `careNeeds` と `careNeedsOther` を同じリクエストで送るとき、`careNeeds` に `other` がなければ `careNeedsOther` は送れない（`INVALID_REQUEST`）。
+- `careNeeds` だけを送り、`other` が含まれていなければ、保存済みの `careNeedsOther` は消える。`careNeedsOther` だけを送るときは、保存済みの `careNeeds` に `other` が含まれている必要がある。
+
+#### 年齢区分（`ageGroup`）
+
+- 年齢区分は保存しない。事前登録から災害までの間に区分が変わるため、リクエスト時点の日本時間の年月で計算する。年齢は月単位で数え、生まれた月を迎えたら1つ上がる。
+
+  | `ageGroup` | 年齢 |
+  | --- | --- |
+  | `infant` | 0〜2歳 |
+  | `child` | 3〜12歳 |
+  | `adult` | 13〜64歳 |
+  | `elderly` | 65歳以上 |
+
+#### 公開範囲
+
+`careNeeds` と `careNeedsOther` には健康に関する情報が入りうるので、本人の世帯（`/me/...`）と管理者APIにしか返さない。
+
 ### `PUT /users/:userId`
 
-アプリが初回起動時に生成したUUIDで利用者を登録する。冪等で、既存なら名前を更新する。新規作成時はその利用者だけの世帯を同時に作る。
+アプリが初回起動時に生成したUUIDで利用者を登録する。冪等で、既存なら名前と属性を更新する。新規作成時はその利用者だけの世帯を同時に作る。
 
-Request: `{ "name": "山田太郎" }`
+Request:
+
+```json
+{
+  "name": "山田太郎",
+  "gender": "male",
+  "birthYearMonth": "1985-04",
+  "careNeeds": []
+}
+```
 
 ```json
 {
   "id": "0193...",
   "name": "山田太郎",
-  "householdId": "0193..."
+  "householdId": "0193...",
+  "gender": "male",
+  "birthYearMonth": "1985-04",
+  "careNeeds": [],
+  "careNeedsOther": null,
+  "ageGroup": "adult"
 }
 ```
 
@@ -202,12 +270,32 @@ Request: `{ "name": "山田太郎" }`
 
 ### `GET /me/household`
 
+メンバーは登録順。`hasDevice` が `false` のメンバー（端末を持たない家族）だけを世帯から外せる。
+
 ```json
 {
   "id": "0193...",
   "members": [
-    { "id": "0193...", "name": "山田太郎" },
-    { "id": "0193...", "name": "山田花子" }
+    {
+      "id": "0193...",
+      "name": "山田太郎",
+      "hasDevice": true,
+      "gender": "male",
+      "birthYearMonth": "1985-04",
+      "careNeeds": [],
+      "careNeedsOther": null,
+      "ageGroup": "adult"
+    },
+    {
+      "id": "0193...",
+      "name": "山田花子",
+      "hasDevice": false,
+      "gender": "female",
+      "birthYearMonth": "2024-05",
+      "careNeeds": ["food_allergy", "other"],
+      "careNeedsOther": "心臓の持病で通院中",
+      "ageGroup": "infant"
+    }
   ]
 }
 ```
@@ -216,9 +304,33 @@ Request: `{ "name": "山田太郎" }`
 
 端末を持たない家族を、自分と同じ世帯に追加する。IDはサーバーが生成する。
 
-Request: `{ "name": "山田花子" }`
+Request: `{ "name": "山田花子", "gender": "female", "birthYearMonth": "2024-05" }`（属性は任意）
 
-Response: 作成したユーザー（`{ id, name, householdId }`）
+Response: 作成したユーザー（`PUT /users/:userId` のレスポンスと同じ形）
+
+### `PATCH /me/household/members/:userId`（未実装）
+
+自分を含む、同じ世帯のメンバーの名前と属性を編集する。端末を持つメンバーも編集できる。
+
+Request: `{ "careNeeds": ["mobility"] }`（すべて任意。`name` は `null` にできない）
+
+Response: 編集後のユーザー
+
+エラー: `INVALID_REQUEST` (400), `FORBIDDEN` (403, 別の世帯の利用者), `USER_NOT_FOUND` (404)
+
+### `DELETE /me/household/members/:userId`（未実装）
+
+端末を持たない家族を世帯から外す。過去のチェックインの記録は残す。
+
+Response: 外したあとの世帯（`GET /me/household` と同じ形）
+
+エラー:
+
+| code | status | 条件 |
+| --- | --- | --- |
+| `FORBIDDEN` | 403 | 端末を持つメンバー・自分・別の世帯の利用者 |
+| `USER_NOT_FOUND` | 404 | |
+| `MEMBER_CHECKED_IN` | 409 | 避難所に滞在中。先にチェックアウトする |
 
 ---
 
@@ -230,7 +342,10 @@ Request:
 
 ```json
 {
-  "userIds": ["<自分のid>", "<世帯メンバーのid>"]
+  "userIds": ["<自分のid>", "<世帯メンバーのid>"],
+  "attributes": [
+    { "userId": "<世帯メンバーのid>", "gender": "female", "birthYearMonth": "1950-08", "careNeeds": ["mobility"] }
+  ]
 }
 ```
 
@@ -240,6 +355,9 @@ Request:
   - 同じ避難所に滞在中のユーザーは既存のチェックインを返す（冪等）。
   - 別の避難所に滞在中のユーザーが1人でもいれば、全体を取り消して409を返す。アプリは「○○から移動しますか？」と確認し、チェックアウト後に再度チェックインする。
 - チェックインはactiveな災害に自動で紐づく。
+- `attributes` は任意（未実装。送ると `501`）。事前に属性を登録していない人の属性を、チェックインと同時に登録する。
+  - 指定できるのは、このリクエストでチェックインする利用者だけ。同じ `userId` を2回指定すると `INVALID_REQUEST`。
+  - `PATCH /me/household/members/:userId` と同じく利用者の属性として保存する。チェックインが失敗したら属性も保存しない。
 
 Response:
 
@@ -327,19 +445,50 @@ Response: 更新後のチェックイン
 
 - activeな災害のチェックインだけを、到着順（`checkedInAt` の昇順）で返す。
 - activeな災害がなければ、エラーにせず空の一覧を返す。
+- `user` には属性（`careNeeds`・`careNeedsOther` を含む）が入る。属性の保存を実装するまでは `null`。
 
 ```json
 {
   "items": [
     {
       "id": "0193...",
-      "user": { "id": "0193...", "name": "山田太郎", "householdId": "0193..." },
+      "user": {
+        "id": "0193...",
+        "name": "山田太郎",
+        "householdId": "0193...",
+        "gender": "male",
+        "birthYearMonth": "1985-04",
+        "careNeeds": [],
+        "careNeedsOther": null,
+        "ageGroup": "adult"
+      },
       "checkedInAt": "2026-11-03T13:30:00+09:00",
       "checkedOutAt": null
     }
   ]
 }
 ```
+
+### `GET /admin/shelters/:shelterId/checkins/summary`（未実装）
+
+activeな災害で、いま避難所に滞在している（チェックアウトしていない）人を、属性ごとに数える。activeな災害がなければ、エラーにせずすべて `0` を返す。
+
+```json
+{
+  "total": 132,
+  "byAgeGroup": { "infant": 4, "child": 18, "adult": 70, "elderly": 30, "unknown": 10 },
+  "byGender": { "male": 60, "female": 58, "other": 1, "unanswered": 3, "unknown": 10 },
+  "byCareNeed": {
+    "mobility": 6, "nursing_care": 3, "pregnancy": 2, "food_allergy": 5,
+    "medical": 4, "visual": 1, "hearing": 1, "other": 2
+  },
+  "withCareNeeds": 18,
+  "careNeedsUnknown": 25
+}
+```
+
+- `unknown` / `careNeedsUnknown` はその項目が未入力の人数。
+- `byCareNeed` は1人が複数を選べるので、合計は `total` と一致しない。配慮が必要な人の数は `withCareNeeds` を使う。
 
 ### `POST /admin/shelters/:shelterId/checkins`（優先度低）
 
@@ -468,6 +617,7 @@ const CheckInRequest = z.object({
 | `NOT_FOUND` | 404（存在しないパス） |
 | `ALREADY_CHECKED_IN` | 409 |
 | `NOT_CHECKED_IN` | 409 |
+| `MEMBER_CHECKED_IN` | 409（滞在中の家族を世帯から外そうとした） |
 | `INSUFFICIENT_SUPPLY` | 409 |
 | `NO_ACTIVE_DISASTER` | 409 |
 | `DISASTER_ALREADY_ACTIVE` | 409 |

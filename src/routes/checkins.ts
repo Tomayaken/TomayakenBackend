@@ -1,4 +1,5 @@
 import { createRoute } from "@hono/zod-openapi";
+import { notImplemented } from "../errors/app-error.js";
 import { userAuth } from "../middleware/user-auth.js";
 import { Checkin, CheckinItems, CheckinRequest } from "../schemas/checkin.js";
 import { errorResponses, jsonBody, jsonContent } from "../schemas/common.js";
@@ -17,6 +18,7 @@ const checkin = createRoute({
     "- 同じ避難所に滞在中のユーザーは既存のチェックインを返す（冪等）。",
     "- 別の避難所に滞在中のユーザーが1人でもいれば、全体を取り消して ALREADY_CHECKED_IN を返す。details.conflicts に対象ユーザーと滞在先（CheckinConflict の配列）が入る。",
     "- チェックインはactiveな災害に自動で紐づく。",
+    "- attributes で、事前に登録していない人の属性を同時に登録できる。属性の保存は未実装（#31）で、attributes を送ると 501 NOT_IMPLEMENTED。",
   ].join("\n"),
   security: userSecurity,
   middleware: [userAuth] as const,
@@ -58,7 +60,9 @@ const checkout = createRoute({
 export const checkinRoutes = createRouter()
   .openapi(checkin, async (c) => {
     const { shelterId } = c.req.valid("param");
-    const { userIds } = c.req.valid("json");
+    const { userIds, attributes } = c.req.valid("json");
+    // TODO(#31): 属性を保存する
+    if (attributes) notImplemented();
     return c.json(
       await checkinService.checkIn(c.var.user, shelterId, userIds),
       201,

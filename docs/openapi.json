@@ -111,6 +111,7 @@
                   "DISASTER_NOT_FOUND",
                   "ALREADY_CHECKED_IN",
                   "NOT_CHECKED_IN",
+                  "MEMBER_CHECKED_IN",
                   "INSUFFICIENT_SUPPLY",
                   "NO_ACTIVE_DISASTER",
                   "DISASTER_ALREADY_ACTIVE",
@@ -343,27 +344,161 @@
             "type": "string",
             "format": "uuid",
             "example": "01a19fe0-339a-77ad-8adf-2fd52c8110fa"
+          },
+          "gender": {
+            "type": "string",
+            "nullable": true,
+            "enum": [
+              "male",
+              "female",
+              "other",
+              "unanswered",
+              null
+            ],
+            "description": "性別。unanswered は本人が回答しないことを選んだ場合。まだ入力していない場合は null",
+            "example": "female"
+          },
+          "birthYearMonth": {
+            "type": "string",
+            "nullable": true,
+            "pattern": "^\\d{4}-(0[1-9]|1[0-2])$",
+            "description": "生まれた年月（YYYY-MM）。日は持たない。年齢区分は保存せず、この値から計算する（事前登録から災害までの間に区分が変わるため）",
+            "example": "2024-05"
+          },
+          "careNeeds": {
+            "type": "array",
+            "nullable": true,
+            "items": {
+              "type": "string",
+              "enum": [
+                "mobility",
+                "nursing_care",
+                "pregnancy",
+                "food_allergy",
+                "medical",
+                "visual",
+                "hearing",
+                "other"
+              ],
+              "description": "必要な配慮の種類。\n- mobility: 歩行が困難・車いす\n- nursing_care: 介護が必要\n- pregnancy: 妊娠中\n- food_allergy: 食物アレルギー\n- medical: 常用薬・医療機器（透析、在宅酸素など）\n- visual: 目が不自由\n- hearing: 耳が不自由\n- other: その他（careNeedsOther に内容を書く）\n\n乳幼児・高齢者は birthYearMonth から分かるので、ここには含めない。"
+            },
+            "description": "必要な配慮の種類（複数選択）。空の配列は「配慮は不要」、null は未入力",
+            "example": [
+              "mobility",
+              "food_allergy"
+            ]
+          },
+          "careNeedsOther": {
+            "type": "string",
+            "nullable": true,
+            "minLength": 1,
+            "maxLength": 100,
+            "description": "careNeeds に other を選んだときの内容。other を選んでいなければ入力できない（INVALID_REQUEST）。\n選択肢で答えられる内容を自由記述に書かせないため、自由記述はここだけにする。\n健康に関する情報が入りうるので、本人の世帯と管理者 API にしか返さない。",
+            "example": "ペースメーカーを使用"
+          },
+          "ageGroup": {
+            "type": "string",
+            "nullable": true,
+            "enum": [
+              "infant",
+              "child",
+              "adult",
+              "elderly",
+              null
+            ],
+            "description": "年齢区分。birthYearMonth から、リクエスト時点の日本時間の年月で計算する（読み取り専用）。\n- infant: 0〜2歳\n- child: 3〜12歳\n- adult: 13〜64歳\n- elderly: 65歳以上\n\n年齢は月単位で数える（生まれた月を迎えたら1つ上がる）。birthYearMonth が null なら null。",
+            "example": "infant"
           }
         },
         "required": [
           "id",
           "name",
-          "householdId"
+          "householdId",
+          "gender",
+          "birthYearMonth",
+          "careNeeds",
+          "careNeedsOther",
+          "ageGroup"
         ]
       },
       "PutUserRequest": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/MemberAttributesInput"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100,
+                "example": "山田太郎"
+              }
+            },
+            "required": [
+              "name"
+            ]
+          }
+        ],
+        "description": "name は必須。属性は任意で、省略した項目は変えない"
+      },
+      "MemberAttributesInput": {
         "type": "object",
         "properties": {
-          "name": {
+          "gender": {
             "type": "string",
+            "nullable": true,
+            "enum": [
+              "male",
+              "female",
+              "other",
+              "unanswered",
+              null
+            ],
+            "description": "性別。unanswered は本人が回答しないことを選んだ場合。まだ入力していない場合は null",
+            "example": "female"
+          },
+          "birthYearMonth": {
+            "type": "string",
+            "nullable": true,
+            "pattern": "^\\d{4}-(0[1-9]|1[0-2])$",
+            "description": "生まれた年月（YYYY-MM）。日は持たない。年齢区分は保存せず、この値から計算する（事前登録から災害までの間に区分が変わるため）",
+            "example": "2024-05"
+          },
+          "careNeeds": {
+            "type": "array",
+            "nullable": true,
+            "items": {
+              "type": "string",
+              "enum": [
+                "mobility",
+                "nursing_care",
+                "pregnancy",
+                "food_allergy",
+                "medical",
+                "visual",
+                "hearing",
+                "other"
+              ],
+              "description": "必要な配慮の種類。\n- mobility: 歩行が困難・車いす\n- nursing_care: 介護が必要\n- pregnancy: 妊娠中\n- food_allergy: 食物アレルギー\n- medical: 常用薬・医療機器（透析、在宅酸素など）\n- visual: 目が不自由\n- hearing: 耳が不自由\n- other: その他（careNeedsOther に内容を書く）\n\n乳幼児・高齢者は birthYearMonth から分かるので、ここには含めない。"
+            },
+            "description": "必要な配慮の種類（複数選択）。空の配列は「配慮は不要」、null は未入力",
+            "example": [
+              "mobility",
+              "food_allergy"
+            ]
+          },
+          "careNeedsOther": {
+            "type": "string",
+            "nullable": true,
             "minLength": 1,
             "maxLength": 100,
-            "example": "山田太郎"
+            "description": "careNeeds に other を選んだときの内容。other を選んでいなければ入力できない（INVALID_REQUEST）。\n選択肢で答えられる内容を自由記述に書かせないため、自由記述はここだけにする。\n健康に関する情報が入りうるので、本人の世帯と管理者 API にしか返さない。",
+            "example": "ペースメーカーを使用"
           }
         },
-        "required": [
-          "name"
-        ]
+        "description": "属性の入力。すべて任意。省略した項目は変えず、null を送るとその項目を消す。\n- careNeeds と careNeedsOther を同じリクエストで送るとき、careNeeds に other がなければ careNeedsOther は送れない（INVALID_REQUEST）。\n- careNeeds だけを送り、other が含まれていなければ、保存済みの careNeedsOther は消える。\n- careNeedsOther だけを送るときは、保存済みの careNeeds に other が含まれている必要がある（実装時にサーバーで確かめる）。"
       },
       "Household": {
         "type": "object",
@@ -376,13 +511,101 @@
           "members": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/UserRef"
+              "$ref": "#/components/schemas/HouseholdMember"
             }
           }
         },
         "required": [
           "id",
           "members"
+        ]
+      },
+      "HouseholdMember": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/UserRef"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "hasDevice": {
+                "type": "boolean",
+                "description": "アプリから自分で登録した利用者（端末を持つ本人）なら true。false の家族だけを世帯から外せる"
+              },
+              "gender": {
+                "type": "string",
+                "nullable": true,
+                "enum": [
+                  "male",
+                  "female",
+                  "other",
+                  "unanswered",
+                  null
+                ],
+                "description": "性別。unanswered は本人が回答しないことを選んだ場合。まだ入力していない場合は null",
+                "example": "female"
+              },
+              "birthYearMonth": {
+                "type": "string",
+                "nullable": true,
+                "pattern": "^\\d{4}-(0[1-9]|1[0-2])$",
+                "description": "生まれた年月（YYYY-MM）。日は持たない。年齢区分は保存せず、この値から計算する（事前登録から災害までの間に区分が変わるため）",
+                "example": "2024-05"
+              },
+              "careNeeds": {
+                "type": "array",
+                "nullable": true,
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "mobility",
+                    "nursing_care",
+                    "pregnancy",
+                    "food_allergy",
+                    "medical",
+                    "visual",
+                    "hearing",
+                    "other"
+                  ],
+                  "description": "必要な配慮の種類。\n- mobility: 歩行が困難・車いす\n- nursing_care: 介護が必要\n- pregnancy: 妊娠中\n- food_allergy: 食物アレルギー\n- medical: 常用薬・医療機器（透析、在宅酸素など）\n- visual: 目が不自由\n- hearing: 耳が不自由\n- other: その他（careNeedsOther に内容を書く）\n\n乳幼児・高齢者は birthYearMonth から分かるので、ここには含めない。"
+                },
+                "description": "必要な配慮の種類（複数選択）。空の配列は「配慮は不要」、null は未入力",
+                "example": [
+                  "mobility",
+                  "food_allergy"
+                ]
+              },
+              "careNeedsOther": {
+                "type": "string",
+                "nullable": true,
+                "minLength": 1,
+                "maxLength": 100,
+                "description": "careNeeds に other を選んだときの内容。other を選んでいなければ入力できない（INVALID_REQUEST）。\n選択肢で答えられる内容を自由記述に書かせないため、自由記述はここだけにする。\n健康に関する情報が入りうるので、本人の世帯と管理者 API にしか返さない。",
+                "example": "ペースメーカーを使用"
+              },
+              "ageGroup": {
+                "type": "string",
+                "nullable": true,
+                "enum": [
+                  "infant",
+                  "child",
+                  "adult",
+                  "elderly",
+                  null
+                ],
+                "description": "年齢区分。birthYearMonth から、リクエスト時点の日本時間の年月で計算する（読み取り専用）。\n- infant: 0〜2歳\n- child: 3〜12歳\n- adult: 13〜64歳\n- elderly: 65歳以上\n\n年齢は月単位で数える（生まれた月を迎えたら1つ上がる）。birthYearMonth が null なら null。",
+                "example": "infant"
+              }
+            },
+            "required": [
+              "hasDevice",
+              "gender",
+              "birthYearMonth",
+              "careNeeds",
+              "careNeedsOther",
+              "ageGroup"
+            ]
+          }
         ]
       },
       "UserRef": {
@@ -406,18 +629,45 @@
         ]
       },
       "AddHouseholdMemberRequest": {
-        "type": "object",
-        "properties": {
-          "name": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 100,
-            "example": "山田太郎"
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/MemberAttributesInput"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100,
+                "example": "山田太郎"
+              }
+            },
+            "required": [
+              "name"
+            ]
           }
-        },
-        "required": [
-          "name"
-        ]
+        ],
+        "description": "name は必須。属性は任意"
+      },
+      "UpdateHouseholdMemberRequest": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/MemberAttributesInput"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100,
+                "example": "山田太郎"
+              }
+            }
+          }
+        ],
+        "description": "すべて任意。省略した項目は変えず、null を送るとその項目を消す（name は消せない）"
       },
       "MyCheckinsResponse": {
         "type": "object",
@@ -554,6 +804,32 @@
             },
             "minItems": 1,
             "description": "チェックインする利用者。自分と同じ世帯のメンバーのみ指定できる。省略時は自分（X-User-Id）のみ"
+          },
+          "attributes": {
+            "type": "array",
+            "items": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/MemberAttributesInput"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "userId": {
+                      "type": "string",
+                      "format": "uuid",
+                      "example": "01a19fe0-339a-77ad-8adf-2fd52c8110fa"
+                    }
+                  },
+                  "required": [
+                    "userId"
+                  ]
+                }
+              ],
+              "description": "属性の入力。すべて任意。省略した項目は変えず、null を送るとその項目を消す。\n- careNeeds と careNeedsOther を同じリクエストで送るとき、careNeeds に other がなければ careNeedsOther は送れない（INVALID_REQUEST）。\n- careNeeds だけを送り、other が含まれていなければ、保存済みの careNeedsOther は消える。\n- careNeedsOther だけを送るときは、保存済みの careNeeds に other が含まれている必要がある（実装時にサーバーで確かめる）。"
+            },
+            "minItems": 1,
+            "description": "事前に属性を登録していない人の属性を、チェックインと同時に登録する。任意。\n- 指定できるのは、このリクエストでチェックインする利用者だけ。同じ userId を2回指定すると INVALID_REQUEST。\n- PATCH /me/household/members/{userId} と同じく、利用者の属性として保存する。省略した項目は変えず、null を送るとその項目を消す。\n- チェックイン全体と同じトランザクションで処理し、チェックインが失敗したら属性も保存しない。"
           }
         }
       },
@@ -599,6 +875,149 @@
           "user",
           "checkedInAt",
           "checkedOutAt"
+        ]
+      },
+      "ShelterOccupantSummary": {
+        "type": "object",
+        "properties": {
+          "total": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "滞在中の人数",
+            "example": 132
+          },
+          "byAgeGroup": {
+            "type": "object",
+            "properties": {
+              "infant": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "child": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "adult": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "elderly": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "unknown": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "生まれた年月が未入力"
+              }
+            },
+            "required": [
+              "infant",
+              "child",
+              "adult",
+              "elderly",
+              "unknown"
+            ]
+          },
+          "byGender": {
+            "type": "object",
+            "properties": {
+              "male": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "female": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "other": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "unanswered": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "unknown": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "性別が未入力"
+              }
+            },
+            "required": [
+              "male",
+              "female",
+              "other",
+              "unanswered",
+              "unknown"
+            ]
+          },
+          "byCareNeed": {
+            "type": "object",
+            "properties": {
+              "mobility": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "nursing_care": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "pregnancy": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "food_allergy": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "medical": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "visual": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "hearing": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "other": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "mobility",
+              "nursing_care",
+              "pregnancy",
+              "food_allergy",
+              "medical",
+              "visual",
+              "hearing",
+              "other"
+            ],
+            "description": "配慮の種類ごとの人数。1人が複数を選べるので、合計は total と一致しない"
+          },
+          "withCareNeeds": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "配慮の種類を1つ以上選んだ人数"
+          },
+          "careNeedsUnknown": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "配慮の有無が未入力（careNeeds が null）の人数"
+          }
+        },
+        "required": [
+          "total",
+          "byAgeGroup",
+          "byGender",
+          "byCareNeed",
+          "withCareNeeds",
+          "careNeedsUnknown"
         ]
       },
       "ProxyCheckinResponse": {
@@ -1042,8 +1461,8 @@
           "User"
         ],
         "security": [],
-        "summary": "利用者登録・名前更新",
-        "description": "アプリが初回起動時に生成したUUIDで利用者を登録する。冪等で、既存なら名前を更新する。新規作成時はその利用者だけの世帯を同時に作る。X-User-Id は不要。端末を持たない家族（POST /me/household/members で追加した人）のIDは 403 FORBIDDEN。",
+        "summary": "利用者登録・名前と属性の更新",
+        "description": "アプリが初回起動時に生成したUUIDで利用者を登録する。冪等で、既存なら名前と属性を更新する。新規作成時はその利用者だけの世帯を同時に作る。X-User-Id は不要。\n- 属性は任意。省略した項目は変えず、null を送るとその項目を消す。\n- 端末を持たない家族（POST /me/household/members で追加した人）のIDは 403 FORBIDDEN。\n- 属性の保存は未実装（#31）。属性を送ると 501 NOT_IMPLEMENTED、レスポンスの属性は null。",
         "parameters": [
           {
             "schema": {
@@ -1117,6 +1536,7 @@
           "User"
         ],
         "summary": "自分の世帯とメンバー",
+        "description": "メンバーは登録順。属性の保存は未実装（#31）なので、属性は null を返す。",
         "security": [
           {
             "UserId": []
@@ -1163,7 +1583,7 @@
           "User"
         ],
         "summary": "端末を持たない家族を世帯に追加",
-        "description": "IDはサーバーが生成する。",
+        "description": "IDはサーバーが生成する。アプリを入れたときに、スマホを持たない家族の分も属性と一緒に登録しておく想定。\n- 属性は任意。\n- 属性の保存は未実装（#31）。属性を送ると 501 NOT_IMPLEMENTED、レスポンスの属性は null。",
         "security": [
           {
             "UserId": []
@@ -1202,6 +1622,202 @@
           },
           "401": {
             "description": "UNAUTHORIZED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "INTERNAL_ERROR",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/me/household/members/{userId}": {
+      "patch": {
+        "operationId": "updateHouseholdMember",
+        "tags": [
+          "User"
+        ],
+        "summary": "世帯メンバーの名前・属性を編集",
+        "description": "自分を含む、同じ世帯のメンバーの名前と属性を編集する。端末を持つメンバーも編集できる。\n- 省略した項目は変えず、null を送るとその項目を消す（name は消せない）。\n- 別の世帯の利用者は 403 FORBIDDEN。\n- 未実装（#31）。501 NOT_IMPLEMENTED を返す。",
+        "security": [
+          {
+            "UserId": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "example": "01a19fe0-339a-77ad-8adf-2fd52c8110fa"
+            },
+            "required": true,
+            "name": "userId",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateHouseholdMemberRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "編集後の世帯メンバー",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/User"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "INVALID_REQUEST",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHORIZED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "FORBIDDEN",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "USER_NOT_FOUND",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "INTERNAL_ERROR",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "removeHouseholdMember",
+        "tags": [
+          "User"
+        ],
+        "summary": "端末を持たない家族を世帯から外す",
+        "description": "外せるのは、POST /me/household/members で追加した端末を持たない家族（hasDevice が false）だけ。\n- 端末を持つメンバーや自分、別の世帯の利用者は 403 FORBIDDEN。\n- 避難所に滞在中（チェックアウトしていない）なら 409 MEMBER_CHECKED_IN。先にチェックアウトする。\n- 過去のチェックインの記録は残す。\n- 未実装（#31）。501 NOT_IMPLEMENTED を返す。",
+        "security": [
+          {
+            "UserId": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "example": "01a19fe0-339a-77ad-8adf-2fd52c8110fa"
+            },
+            "required": true,
+            "name": "userId",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "外したあとの世帯",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Household"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "INVALID_REQUEST",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHORIZED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "FORBIDDEN",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "USER_NOT_FOUND",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "MEMBER_CHECKED_IN",
             "content": {
               "application/json": {
                 "schema": {
@@ -1277,7 +1893,7 @@
           "CheckIn"
         ],
         "summary": "チェックイン（世帯まとめて可）",
-        "description": "全員分を1トランザクションで処理する。\n- 同じ避難所に滞在中のユーザーは既存のチェックインを返す（冪等）。\n- 別の避難所に滞在中のユーザーが1人でもいれば、全体を取り消して ALREADY_CHECKED_IN を返す。details.conflicts に対象ユーザーと滞在先（CheckinConflict の配列）が入る。\n- チェックインはactiveな災害に自動で紐づく。",
+        "description": "全員分を1トランザクションで処理する。\n- 同じ避難所に滞在中のユーザーは既存のチェックインを返す（冪等）。\n- 別の避難所に滞在中のユーザーが1人でもいれば、全体を取り消して ALREADY_CHECKED_IN を返す。details.conflicts に対象ユーザーと滞在先（CheckinConflict の配列）が入る。\n- チェックインはactiveな災害に自動で紐づく。\n- attributes で、事前に登録していない人の属性を同時に登録できる。属性の保存は未実装（#31）で、attributes を送ると 501 NOT_IMPLEMENTED。",
         "security": [
           {
             "UserId": []
@@ -1484,6 +2100,7 @@
           "Admin"
         ],
         "summary": "避難者一覧",
+        "description": "user に属性（備考を含む）を含める。属性の保存は未実装（#31）なので、属性は null を返す。",
         "security": [
           {
             "AdminToken": []
@@ -1644,6 +2261,85 @@
           },
           "409": {
             "description": "NO_ACTIVE_DISASTER",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "INTERNAL_ERROR",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/shelters/{shelterId}/checkins/summary": {
+      "get": {
+        "operationId": "getOccupantSummary",
+        "tags": [
+          "Admin"
+        ],
+        "summary": "滞在者の属性別の人数",
+        "description": "activeな災害で、いま避難所に滞在している（チェックアウトしていない）人を、年齢区分・性別ごとに数える。\n- 年齢区分はリクエスト時点の日本時間の年月で計算する。\n- activeな災害がなければ、エラーにせずすべて 0 を返す。\n- 未実装（#31）。501 NOT_IMPLEMENTED を返す。",
+        "security": [
+          {
+            "AdminToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "example": "01a19fe0-339a-77ad-8adf-2fd52c8110fa"
+            },
+            "required": true,
+            "name": "shelterId",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "属性別の人数",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShelterOccupantSummary"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "INVALID_REQUEST",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHORIZED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "SHELTER_NOT_FOUND",
             "content": {
               "application/json": {
                 "schema": {
