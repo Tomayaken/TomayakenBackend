@@ -1,5 +1,6 @@
-import { getDb } from "../db/client.js";
+import { type Executor, getDb } from "../db/client.js";
 import { AppError } from "../errors/app-error.js";
+import { findActiveByUsers } from "../repositories/checkin-repository.js";
 import type { AuthUserRow, UserRow } from "../repositories/user-repository.js";
 import * as userRepository from "../repositories/user-repository.js";
 import { attributePatch, withAgeGroup } from "./member-attributes.js";
@@ -67,12 +68,9 @@ export async function findAppUser(id: string): Promise<User | undefined> {
 }
 
 /** user は userAuth が読んだ、リクエストした利用者 */
-export async function getHousehold(user: User) {
+export async function getHousehold(user: User, db: Executor = getDb()) {
   const now = new Date();
-  const members = await userRepository.findByHouseholdId(
-    getDb(),
-    user.householdId,
-  );
+  const members = await userRepository.findByHouseholdId(db, user.householdId);
   return {
     id: user.householdId,
     members: members.map(({ householdId, ...member }) =>
@@ -94,4 +92,45 @@ export async function addHouseholdMember(
     ...attributePatch(undefined, attributes),
   });
   return withAgeGroup(member, now);
+}
+
+async function lockMember(db: Executor, user: User, memberId: string) {
+  const member = await userRepository.lockUser(db, memberId);
+  if (!member) throw new AppError("USER_NOT_FOUND");
+  if (member.householdId !== user.householdId) throw new AppError("FORBIDDEN");
+  return member;
+}
+
+export function updateHouseholdMember(
+  user: User,
+  memberId: string,
+  {
+    name,
+    ...attributes
+  }: Partial<userRepository.Attributes> & { name?: string },
+) {
+  const now = new Date();
+  return getDb().transaction(async (tx) => {
+    const member = await lockMember(tx, user, memberId);
+    const updated = await userRepository.updateMember(tx, member.id, {
+      name,
+      ...attributePatch(member, attributes),
+    });
+    return withAgeGroup(updated, now);
+  });
+}
+
+export function removeHouseholdMember(user: User, memberId: string) {
+  return getDb().transaction(async (tx) => {
+    await userRepository.lockHousehold(tx, user.householdId);
+    const member = await lockMember(tx, user, memberId);
+    if (member.hasDevice || member.id === user.id)
+      throw new AppError("FORBIDDEN");
+    if ((await findActiveByUsers(tx, [member.id])).length > 0) {
+      throw new AppError("MEMBER_CHECKED_IN");
+    }
+    const householdId = await userRepository.insertHousehold(tx);
+    await userRepository.updateMember(tx, member.id, { householdId });
+    return getHousehold(user, tx);
+  });
 }

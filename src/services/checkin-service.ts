@@ -66,6 +66,7 @@ export function checkIn(
     patches.set(id, patch);
   }
   return getDb().transaction(async (tx) => {
+    await userRepository.lockHousehold(tx, user.householdId);
     const members = await userRepository.findByHouseholdId(
       tx,
       user.householdId,

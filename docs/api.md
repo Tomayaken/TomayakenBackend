@@ -59,8 +59,8 @@
 | PUT | `/users/:userId` | 利用者登録・名前と属性の更新（※`X-User-Id`不要） | App |
 | GET | `/me/household` | 自分の世帯とメンバー | App |
 | POST | `/me/household/members` | 端末を持たない家族を世帯に追加 | App |
-| PATCH | `/me/household/members/:userId` | 世帯メンバーの名前・属性を編集（未実装） | App |
-| DELETE | `/me/household/members/:userId` | 端末を持たない家族を世帯から外す（未実装） | App |
+| PATCH | `/me/household/members/:userId` | 世帯メンバーの名前・属性を編集 | App |
+| DELETE | `/me/household/members/:userId` | 端末を持たない家族を世帯から外す | App |
 | GET | `/me/checkins` | 世帯メンバー全員の現在のチェックイン状態 | App |
 | POST | `/shelters/:shelterId/checkins` | チェックイン（世帯まとめて可） | App |
 | POST | `/checkins/:checkinId/checkout` | チェックアウト（世帯メンバー分も可） | App |
@@ -308,7 +308,7 @@ Request: `{ "name": "山田花子", "gender": "female", "birthYearMonth": "2024-
 
 Response: 作成したユーザー（`PUT /users/:userId` のレスポンスと同じ形）
 
-### `PATCH /me/household/members/:userId`（未実装）
+### `PATCH /me/household/members/:userId`
 
 自分を含む、同じ世帯のメンバーの名前と属性を編集する。端末を持つメンバーも編集できる。
 
@@ -318,7 +318,7 @@ Response: 編集後のユーザー
 
 エラー: `INVALID_REQUEST` (400), `FORBIDDEN` (403, 別の世帯の利用者), `USER_NOT_FOUND` (404)
 
-### `DELETE /me/household/members/:userId`（未実装）
+### `DELETE /me/household/members/:userId`
 
 端末を持たない家族を世帯から外す。過去のチェックインの記録は残す。
 
@@ -328,8 +328,8 @@ Response: 外したあとの世帯（`GET /me/household` と同じ形）
 
 | code | status | 条件 |
 | --- | --- | --- |
-| `FORBIDDEN` | 403 | 端末を持つメンバー・自分・別の世帯の利用者 |
-| `USER_NOT_FOUND` | 404 | |
+| `FORBIDDEN` | 403 | 端末を持つメンバー・自分・別の世帯の利用者（取り外し済みを含む） |
+| `USER_NOT_FOUND` | 404 | 利用者 ID が存在しない |
 | `MEMBER_CHECKED_IN` | 409 | 避難所に滞在中。先にチェックアウトする |
 
 ---

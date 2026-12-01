@@ -1,5 +1,4 @@
 import { createRoute } from "@hono/zod-openapi";
-import { notImplemented } from "../errors/app-error.js";
 import { userAuth } from "../middleware/user-auth.js";
 import { MyCheckinsResponse } from "../schemas/checkin.js";
 import { errorResponses, jsonBody, jsonContent } from "../schemas/common.js";
@@ -58,7 +57,6 @@ const updateHouseholdMember = createRoute({
     "自分を含む、同じ世帯のメンバーの名前と属性を編集する。端末を持つメンバーも編集できる。",
     "- 省略した項目は変えず、null を送るとその項目を消す（name は消せない）。",
     "- 別の世帯の利用者は 403 FORBIDDEN。",
-    "- 未実装（#31）。501 NOT_IMPLEMENTED を返す。",
   ].join("\n"),
   security: userSecurity,
   middleware: [userAuth] as const,
@@ -88,7 +86,6 @@ const removeHouseholdMember = createRoute({
     "- 端末を持つメンバーや自分、別の世帯の利用者は 403 FORBIDDEN。",
     "- 避難所に滞在中（チェックアウトしていない）なら 409 MEMBER_CHECKED_IN。先にチェックアウトする。",
     "- 過去のチェックインの記録は残す。",
-    "- 未実装（#31）。501 NOT_IMPLEMENTED を返す。",
   ].join("\n"),
   security: userSecurity,
   middleware: [userAuth] as const,
@@ -131,8 +128,24 @@ export const meRoutes = createRouter()
       201,
     );
   })
-  .openapi(updateHouseholdMember, () => notImplemented())
-  .openapi(removeHouseholdMember, () => notImplemented())
+  .openapi(updateHouseholdMember, async (c) => {
+    const { userId } = c.req.valid("param");
+    return c.json(
+      await userService.updateHouseholdMember(
+        c.var.user,
+        userId,
+        c.req.valid("json"),
+      ),
+      200,
+    );
+  })
+  .openapi(removeHouseholdMember, async (c) => {
+    const { userId } = c.req.valid("param");
+    return c.json(
+      await userService.removeHouseholdMember(c.var.user, userId),
+      200,
+    );
+  })
   .openapi(getMyCheckins, async (c) => {
     return c.json(await checkinService.getMyCheckins(c.var.user), 200);
   });
