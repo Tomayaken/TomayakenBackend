@@ -1,0 +1,23 @@
+// staging 用の Cloudflare Workers の設定（docs/infrastructure.md「staging 環境」）
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "tomayaken-backend-staging",
+  "main": "src/worker.ts",
+  "compatibility_date": "2026-11-01",
+  // pg や node:crypto を使うため。process.env に vars と secrets が入る
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": { "enabled": true },
+  "vars": {
+    "NODE_ENV": "production"
+  },
+  // ADMIN_TOKEN は `npx wrangler secret put ADMIN_TOKEN` で設定する
+  "hyperdrive": [
+    {
+      "binding": "HYPERDRIVE",
+      // Hyperdrive「tomayaken-staging」（`npx wrangler hyperdrive list` で確認できる）
+      "id": "ff220437687f48648db538c19f85aa4c",
+      // `wrangler dev` で使うローカルのDB
+      "localConnectionString": "postgresql://tomayaken:tomayaken@localhost:5432/tomayaken"
+    }
+  ]
+}
