@@ -155,6 +155,12 @@ DB操作Lambdaは、マイグレーションのあと API の Lambda が使う D
 ```sh
 curl <ApiUrl>/shelters
 ```
+
+主な API を一通り呼んで確かめるときは、スモークテストを流す（ルートで実行）。物資の在庫は元に戻し、active な災害は終了しない。作った利用者（名前が「スモークテスト」で始まる）は DB に残る。まだ実装していないエンドポイント（501）は飛ばす。
+
+```sh
+API_URL=<ApiUrl> ADMIN_TOKEN=<ADMIN_TOKEN> npm run smoke
+```
 管理画面から管理者 API を呼ぶためのトークンは、次で取り出す。
 
 ```sh
