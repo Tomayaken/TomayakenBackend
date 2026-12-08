@@ -20,6 +20,10 @@
 - 管理者APIのトークン（`ADMIN_TOKEN`）は、ローカルとは別の値を使う。必要な人はメンテナーに聞く。
 - 構成と運用の手順は [docs/infrastructure.md](./docs/infrastructure.md#staging-環境) を参照。
 
+## 本番環境（AWS）
+
+本番環境は AWS CDK（`infra/`）で、AWS の無料プランで作れる範囲で組む。発表の日とテストのときだけ作り、使い終わったら消す。手順は [docs/infrastructure.md](./docs/infrastructure.md#デプロイと削除の手順) を参照。
+
 ## ローカルで起動する
 
 API を動かして試すだけなら、Docker だけで起動できる。

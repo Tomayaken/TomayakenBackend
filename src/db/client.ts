@@ -49,10 +49,52 @@ export function createDb(
   // Lambdaでは1にする（docs/infrastructure.md「DB接続」）
   max = Number(process.env.DB_POOL_MAX ?? 10),
 ) {
+  const pool = new pg.Pool({
+    ...(process.env.DB_IAM_AUTH === "true"
+      ? iamAuthConfig()
+      : { connectionString: requireDatabaseUrl(databaseUrl) }),
+    max,
+  });
+  const db = drizzle(pool, { schema });
+  return { db, pool };
+}
+
+function requireDatabaseUrl(databaseUrl: string | undefined) {
   if (!databaseUrl) {
     throw new Error("DATABASE_URL is not set");
   }
-  const pool = new pg.Pool({ connectionString: databaseUrl, max });
-  const db = drizzle(pool, { schema });
-  return { db, pool };
+  return databaseUrl;
+}
+
+/**
+ * 本番の API の Lambda で使う、RDS の IAM 認証の接続設定（docs/infrastructure.md「DB接続」）。
+ * パスワードの代わりに、Lambda の IAM ロールで署名した 15 分有効のトークンを使う。
+ * トークンは手元で署名して作るだけで AWS への通信はないので、外に出られない VPC の中でも作れる。
+ * pg は新しく接続するたびに password を呼ぶので、接続ごとに新しいトークンになる。
+ */
+function iamAuthConfig(): pg.PoolConfig {
+  const env = (name: string) => {
+    const value = process.env[name];
+    if (!value) throw new Error(`${name} is not set`);
+    return value;
+  };
+  const host = env("DB_HOST");
+  const port = Number(env("DB_PORT"));
+  const user = env("DB_USER");
+  return {
+    host,
+    port,
+    user,
+    database: env("DB_NAME"),
+    password: async () => {
+      const { Signer } = await import("@aws-sdk/rds-signer");
+      return new Signer({
+        hostname: host,
+        port,
+        username: user,
+      }).getAuthToken();
+    },
+    // IAM 認証は SSL が必須。VPC 内の通信なので証明書の検証は省く
+    ssl: { rejectUnauthorized: false },
+  };
 }
