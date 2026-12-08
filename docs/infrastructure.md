@@ -48,55 +48,60 @@ Flutterアプリ (実機) ─────────┘
        S3 (管理画面)             Lambda (VPC内)
                                    |
                                    v
-                         Aurora Serverless v2
+                     RDS for PostgreSQL
 ```
 
 | 対象 | デプロイの流れ |
 | --- | --- |
 | 管理画面 | React + Vite → `npm run build` → S3 → CloudFront |
 | Backend | Hono → Lambda（`src/lambda.ts`）→ API Gateway |
-| Database | Aurora Serverless v2（PostgreSQL）。マイグレーション・seedはVPC内の専用Lambdaから実行 |
+| Database | RDS for PostgreSQL。マイグレーション・seedはVPC内の専用Lambdaから実行 |
 | IaC | AWS CDK（`infra/`）。詳細は [IaC（AWS CDK）](#iacaws-cdk) |
 
 ## IaC（AWS CDK）
 
 ### 採用理由
 
-- **環境を残したまま、使わない間の料金を抑えられる**。DB は Aurora Serverless v2 で、使っていない間は自動で休む（0 ACU）。休んでいる間はストレージ代だけになり、Lambda・API Gateway・CloudFront は使った分だけの課金なので、スタックを消さずに置いておける。消さないので、API と管理画面の URL も変わらない。
+- **必要なときだけ作って、使い終わったら消せる**。本番環境を動かすのは発表の日と数回のテストだけなので、`cdk deploy` で作り、`cdk destroy` で消す。毎回同じ構成で作り直せる。
 - VPC / Security Group / Lambdaの VPC 配置など、手作業で間違えやすいネットワーク設定をコードで固定できる。
 - バックエンドと同じTypeScriptで、同じリポジトリに置ける。`NodejsFunction` によりLambdaのビルドとアップロードも `cdk deploy` に含められる。
 
 ### 対象範囲
 
-1スタック・最小構成とする。
+1スタックとし、AWS の無料プラン（Free plan）で作れる範囲で組む。
 
 | リソース | 構成 |
 | --- | --- |
 | VPC | Private Isolated サブネットのみ（NAT Gatewayなし） |
-| Aurora | Aurora Serverless v2（PostgreSQL 17）/ 0〜2 ACU / writer 1 台。10 分使われないと休む |
-| Security Group | Lambda → Aurora の TCP/5432 のみ許可 |
-| Lambda（API） | `NodejsFunction`（`src/lambda.ts`）、VPC内に配置 |
-| Lambda（DB操作） | `NodejsFunction`（`src/migrate.ts`）。マイグレーションとseedを実行する。API Gatewayには公開しない |
-| API Gateway | HTTP API |
+| RDS | RDS for PostgreSQL 17 / `db.t4g.micro` / Single-AZ / ストレージ 20GB。IAM 認証を有効にする |
+| Security Group | Lambda → RDS の TCP/5432 のみ許可 |
+| Lambda（API） | `NodejsFunction`（`src/lambda.ts`）、VPC内に配置。IAM 認証で DB に入る |
+| Lambda（DB操作） | `NodejsFunction`（`src/migrate.ts`）。マイグレーションとseedを実行し、API 用の DB ユーザーを用意する。API Gatewayには公開しない |
+| API Gateway | HTTP API。スロットリングは毎秒 50 件（瞬間的には 100 件まで） |
 | S3 + CloudFront | 管理画面の配信 |
 
-Secrets Manager / RDS Proxy / Cognito は対象外とし、[発展構想](./architecture.md#10-発展構想) で扱う。
+無料プランで使えないもの・使わないもの:
+
+- **Aurora**: 無料プランでは、エクスプレス設定（VPC の外に置き、IAM 認証だけで接続する作り方）でしか作れない。
+- **RDS Proxy**: 無料プランの対象外。接続数は、Lambda の同時実行数の上限で抑える（[DB接続](#db接続)）。
+- **Multi-AZ・自動バックアップ**: 無料プランでは使えない、または制限がある。使い終わったら消す前提なので、なくてよい。
+- **Cognito・WAF**: 対象外とし、[発展構想](./architecture.md#10-発展構想) で扱う。
+
+無料プランのアカウントは、作ってから 6 か月たつか、クレジットを使い切ると閉じられる。発表の日に動かせればよいので、問題にならない。
 
 ### 運用
 
 ```text
-最初に1回:     cdk deploy → aws lambda invoke（DB操作Lambda: migrate + seed）
-コードの変更:  cdk deploy（スキーマを変えたら DB操作Lambda も実行する）
-デモの直前:    API に1回アクセスして DB を起こしておく
-不要になったら: cdk destroy（DBのデータは破棄してよい前提）
+発表・テストの前:  cdk deploy → aws lambda invoke（DB操作Lambda: migrate + seed + DBユーザー）
+コードの変更:     cdk deploy（スキーマを変えたら DB操作Lambda も実行する）
+使い終わったら:   cdk destroy（DBのデータは破棄してよい前提）
 ```
 
 - 初回のみ `cdk bootstrap` が必要。
-- Aurora は外部公開せず、NAT Gatewayもないため、開発PCから drizzle-kit で直接マイグレーションはできない。DB操作Lambdaは drizzle の `migrate()` で `src/db/migrations/` を適用する。CDK がバンドルの隣（`db/migrations/`）に SQL をコピーする。
+- RDS は外部公開せず、NAT Gatewayもないため、開発PCから drizzle-kit で直接マイグレーションはできない。DB操作Lambdaは drizzle の `migrate()` で `src/db/migrations/` を適用する。CDK がバンドルの隣（`db/migrations/`）に SQL をコピーする。
 - NAT Gatewayがないため、Lambdaからインターネット（外部API）へは出られない。外部連携が必要になったら VPC Endpoint か NAT を追加する。
-- Aurora を作るため、初回のデプロイは10〜15分程度かかる。2回目以降の `cdk deploy`（Lambda のコードの更新など）は数分で終わる。
-- DB が休んでいるときの最初のリクエストは、DB が起き上がるまで15秒ほどかかる（API Gateway のタイムアウトは30秒）。管理画面の自動更新などでアクセスが続いている間は休まない。
-- Aurora は自動バックアップを止められないので、保持期間を最短の1日にしている（1日分は追加料金なし）。
+- RDS を作るため、デプロイには10分前後かかる。発表の当日は余裕を持って作っておく。2回目以降の `cdk deploy`（Lambda のコードの更新など）は数分で終わる。
+- 作り直すたびに、API と管理画面の URL、`ADMIN_TOKEN` が変わる。利用者アプリと管理画面の接続先も合わせて変える。
 
 ### デプロイと削除の手順
 
@@ -143,12 +148,13 @@ aws lambda invoke --function-name <MigrateFunctionName> \
   --cli-binary-format raw-in-base64-out --payload '{}' /dev/stdout
 ```
 
-動作を確かめる。DB が休んでいると、最初の1回は15秒ほどかかる。デモの直前にも1回アクセスして、DB を起こしておく。
+DB操作Lambdaは、マイグレーションのあと API の Lambda が使う DB ユーザー（`tomayaken_app`）を用意する。この Lambda を流すまで、API は DB に入れない。
+
+動作を確かめる。
 
 ```sh
 curl <ApiUrl>/shelters
 ```
-
 管理画面から管理者 API を呼ぶためのトークンは、次で取り出す。
 
 ```sh
@@ -169,9 +175,9 @@ aws cloudfront create-invalidation --distribution-id <AdminWebDistributionId> --
 npx cdk deploy -c extraCorsOrigins=http://localhost:5173
 ```
 
-**削除（環境が要らなくなったら）**
+**削除（使い終わったら）**
 
-使わない間は DB が自動で休むので、デモのたびに消す必要はない。
+RDS は動かしている間ずっとクレジットを使うので、発表やテストが終わったら消す。
 
 ```sh
 npx cdk destroy
@@ -188,12 +194,21 @@ npx cdk diff            # デプロイ済みの環境との差分（AWS の認�
 
 ## DB接続
 
-- デモ規模のため、Lambdaからは接続プールサイズ1で直接接続する。
-- 同時実行数が増えて接続数が問題になる場合、余裕があれば RDS Proxy を導入する。
+```text
+API の Lambda ──IAM 認証──→ RDS（tomayaken_app: 表の読み書きだけ）
+DB操作 Lambda ──パスワード──→ RDS（tomayaken: マスター。マイグレーションと DB ユーザーの用意）
+```
+
+- **接続数**: Lambdaからは接続プールサイズ1で直接接続するので、DB への接続数は Lambda の同時実行数と同じになる。RDS Proxy は無料プランの対象外なので使わず、同時実行数の上限で接続数を抑える。
+  - 新しいアカウントは、Lambda の同時実行数の上限がアカウント全体で 10 しかない。そのままでも DB への接続は最大 10 本で、`db.t4g.micro` の上限（100 本前後）に収まる。
+  - この状態では、関数ごとに上限を予約できない（予約しない分を 10 残す決まりがある）。Service Quotas で上限を引き上げたら、`npx cdk deploy -c apiConcurrency=20` で API の Lambda に上限を付ける。
+- **API の Lambda は IAM 認証で入る**（`src/db/client.ts`、`DB_IAM_AUTH=true`）。パスワードの代わりに、Lambda の IAM ロールで署名した 15 分有効のトークンを使う。トークンは Lambda の中で署名して作るだけで AWS への通信はないので、外に出られない VPC のままで使える。API の Lambda には DB のパスワードを渡さない。
+- **API 用の DB ユーザー**（`tomayaken_app`）は、パスワードを持たず、IAM 認証（`rds_iam`）でしか入れない。権限は表の読み書き（SELECT / INSERT / UPDATE / DELETE）だけで、表を作ったり消したりはできない。DB操作Lambdaが、マイグレーションのたびに作成と権限の付与をやり直す（`src/migrate.ts`）。
+- **DB操作Lambdaはマスターのパスワードで入る**。API 用のユーザーを作るにはマスターの権限が要り、マスターを IAM 認証にするにも、最初の1回はパスワードで入る必要があるため。この Lambda は API Gateway に公開せず、手で呼ぶだけ。
 
 ## DBネットワーク
 
-Aurora はインターネットへ直接公開しない。
+RDS はインターネットへ直接公開しない。
 
 ```text
 Lambda
@@ -202,11 +217,11 @@ Security Group
    |
    | TCP/5432
    v
-Aurora
+RDS
 ```
 
-- Aurora の Security Group では、LambdaからのPostgreSQL接続のみ許可する。
-- 開発者PCから Aurora へ直接接続することは基本的に想定しない。
+- RDS の Security Group では、LambdaからのPostgreSQL接続のみ許可する。
+- 開発者PCから RDS へ直接接続することは基本的に想定しない。
 
 ## 環境変数
 
@@ -214,7 +229,11 @@ Aurora
 
 | 変数 | 説明 | 開発 | 本番 |
 | --- | --- | --- | --- |
-| `DATABASE_URL` | DB接続文字列 | DockerのPostgreSQL | Aurora の接続文字列 |
+| `DATABASE_URL` | DB接続文字列 | DockerのPostgreSQL | RDS の接続文字列（DB操作Lambdaだけ） |
+| `DB_IAM_AUTH` | `true` なら IAM 認証で接続する | （不要） | `true`（API の Lambda だけ） |
+| `DB_HOST` / `DB_PORT` / `DB_NAME` / `DB_USER` | IAM 認証の接続先とユーザー | （不要） | RDS のエンドポイントと `tomayaken_app`（API の Lambda だけ） |
+| `DB_APP_USER` | DB操作Lambdaが用意する API 用の DB ユーザー | （不要） | `tomayaken_app`（DB操作Lambdaだけ） |
+| `DB_POOL_MAX` | 接続プールのサイズ | 省略時は 10 | `1` |
 | `NODE_ENV` | 実行モード | `development` | `production` |
 | `CORS_ORIGIN` | 許可する管理画面のOrigin | Viteの開発サーバー | CloudFrontのドメイン |
 | `ADMIN_TOKEN` | 管理者APIのBearerトークン | 任意の固定値 | ランダムな長い値 |
@@ -222,7 +241,7 @@ Aurora
 | `TEST_DATABASE_URL` | DBを使うテストの接続先（DB名は `_test` で終わること） | 省略時は `tomayaken_test` | （不要） |
 
 - デモでは本番の秘密情報もLambdaの環境変数で渡す。発展として、実行時に Secrets Manager から読むようにする。
-- 本番の `DATABASE_URL` と `ADMIN_TOKEN` は、CDK が生成した Secret（DB のパスワード、管理者トークン）から、デプロイ時に CloudFormation の動的参照で Lambda の環境変数へ埋め込む。Lambda は VPC の外（Secrets Manager）へ出られないため、実行時には読みに行かない。値はテンプレートには残らないが、Lambda のコンソールでは見える。
+- 本番の `DATABASE_URL`（DB操作Lambda）と `ADMIN_TOKEN`（API の Lambda）は、CDK が生成した Secret（DB のマスターのパスワード、管理者トークン）から、デプロイ時に CloudFormation の動的参照で Lambda の環境変数へ埋め込む。Lambda は VPC の外（Secrets Manager）へ出られないため、実行時には読みに行かない。値はテンプレートには残らないが、Lambda のコンソールでは見える。
 - DB のパスワードは英数字だけにしている（URL に埋め込むため）。
 - `DATABASE_URL` に `sslmode=no-verify` を付け、SSL で接続する。通信は暗号化するが、VPC 内の通信なのでサーバー証明書の検証は省く。
 - 本番の `CORS_ORIGIN` は CloudFront のドメイン。`-c extraCorsOrigins=…` で Origin を足せる。

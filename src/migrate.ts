@@ -1,7 +1,8 @@
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { sql } from "drizzle-orm";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
-import { closeDb, getDb } from "./db/client.js";
+import { closeDb, type Db, getDb } from "./db/client.js";
 import { seed } from "./db/seed.js";
 
 /**
@@ -27,10 +28,43 @@ function migrationsFolder() {
   return join(dirname(fileURLToPath(import.meta.url)), "db", "migrations");
 }
 
+/**
+ * API の Lambda が使う DB ユーザーを用意する（docs/infrastructure.md「DB接続」）。
+ * パスワードは持たせず、IAM 認証（rds_iam）だけで入れるようにする。
+ * 権限は表の読み書きだけで、表を作ったり消したりはできない。
+ * マイグレーションで表が増えても届くよう、毎回付け直す（何度流しても同じ結果になる）。
+ */
+async function grantAppUser(db: Db, appUser: string) {
+  // DO ブロックの中ではバインド変数を使えず、名前を SQL に直接埋め込むので、形を限る
+  if (!/^[a-z_][a-z0-9_]*$/.test(appUser)) {
+    throw new Error(`DB_APP_USER is invalid: ${appUser}`);
+  }
+  const user = sql.identifier(appUser);
+  await db.execute(
+    sql.raw(`
+      DO $$ BEGIN
+        IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = '${appUser}') THEN
+          CREATE ROLE "${appUser}" LOGIN;
+        END IF;
+      END $$
+    `),
+  );
+  await db.execute(sql`GRANT rds_iam TO ${user}`);
+  await db.execute(sql`GRANT USAGE ON SCHEMA public TO ${user}`);
+  await db.execute(
+    sql`GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO ${user}`,
+  );
+  await db.execute(
+    sql`GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO ${user}`,
+  );
+}
+
 export async function handler(event: MigrateEvent = {}) {
   const db = getDb();
   try {
     await migrate(db, { migrationsFolder: migrationsFolder() });
+    const appUser = process.env.DB_APP_USER;
+    if (appUser) await grantAppUser(db, appUser);
     const seeded = event.seed !== false;
     if (seeded) await seed(db);
     console.log(`migrate: done (seed: ${seeded})`);

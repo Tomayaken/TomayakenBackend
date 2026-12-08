@@ -24,24 +24,35 @@ import type { Construct } from "constructs";
 const REPO_ROOT = join(import.meta.dirname, "..", "..");
 
 const DB_NAME = "tomayaken";
+/** マスターユーザー。パスワードで入る。使うのはマイグレーションの Lambda だけ */
 const DB_USER = "tomayaken";
+/** API の Lambda が使うユーザー。IAM 認証だけで入り、表の読み書きしかできない */
+const DB_APP_USER = "tomayaken_app";
 
 export type TomayakenStackProps = StackProps & {
   /** CloudFront（管理画面）のほかに CORS で許可する Origin。例: ローカルの Vite */
   extraCorsOrigins?: string[];
+  /**
+   * API の Lambda の同時実行数の上限（予約）。1 つの実行環境が DB に 1 本ずつ接続するので、
+   * DB への接続数もこれで上限が決まる。db.t4g.micro の接続数の上限（100 本前後）に収める。
+   * 新しいアカウントは同時実行数がアカウント全体で 10 しかなく、そのままでも接続は 10 本までに
+   * 収まる。その状態では予約ができない（予約しない分を 10 残す決まり）ので、既定では付けない。
+   * 上限を引き上げたら、例えば 20 を指定する
+   */
+  apiConcurrency?: number;
 };
 
 /**
- * デモ用の本番環境（docs/infrastructure.md「IaC（AWS CDK）」）。
- * スタックは残しておき、使わない間は Aurora Serverless v2 が自動で休む（URL は変わらない）。
- * 要らなくなったら cdk destroy で消す。DB・S3 は削除時にデータごと消える設定にしている。
+ * 本番環境（docs/infrastructure.md「IaC（AWS CDK）」）。AWS の無料プランで作れる範囲で組む。
+ * 発表の日とテストのときだけ cdk deploy で作り、使い終わったら cdk destroy で消す。
+ * DB・S3 は削除時にデータごと消える設定にしている。
  */
 export class TomayakenStack extends Stack {
   constructor(scope: Construct, id: string, props: TomayakenStackProps = {}) {
     super(scope, id, props);
 
     // --- ネットワーク: Private Isolated サブネットだけ（NAT Gateway なし） ---
-    // Aurora のサブネットグループに 2 AZ 必要なので maxAzs は 2
+    // RDS のサブネットグループに 2 AZ 必要なので maxAzs は 2
     const vpc = new ec2.Vpc(this, "Vpc", {
       maxAzs: 2,
       natGateways: 0,
@@ -55,7 +66,7 @@ export class TomayakenStack extends Stack {
     });
     const isolated = { subnetType: ec2.SubnetType.PRIVATE_ISOLATED };
 
-    // Lambda の通信先は Aurora だけ（外へは出られない）
+    // Lambda の通信先は RDS だけ（外へは出られない）
     const lambdaSg = new ec2.SecurityGroup(this, "LambdaSecurityGroup", {
       vpc,
       description: "Tomayaken Lambda functions",
@@ -63,17 +74,17 @@ export class TomayakenStack extends Stack {
     });
     const dbSg = new ec2.SecurityGroup(this, "DatabaseSecurityGroup", {
       vpc,
-      description: "Tomayaken Aurora (PostgreSQL from Lambda only)",
+      description: "Tomayaken RDS (PostgreSQL from Lambda only)",
       allowAllOutbound: false,
     });
 
-    // --- DB: Aurora Serverless v2（PostgreSQL） ---
-    // パスワードは英数字だけにする。DATABASE_URL に埋め込むので、
+    // --- DB: RDS for PostgreSQL ---
+    // マスターのパスワードは英数字だけにする。DATABASE_URL に埋め込むので、
     // URL で特別な意味を持つ文字（@ / : ? # % など）を避ける。
     // excludeCharacters で記号を全部除くと、Secrets Manager が「各種類の文字を最低1文字含める」
     // 既定のせいで生成に失敗するので、excludePunctuation を使う（そのため Secret を自分で作る）
     const dbSecret = new secretsmanager.Secret(this, "DatabaseSecret", {
-      description: "Tomayaken Aurora master credentials",
+      description: "Tomayaken RDS master credentials",
       generateSecretString: {
         secretStringTemplate: JSON.stringify({ username: DB_USER }),
         generateStringKey: "password",
@@ -82,42 +93,46 @@ export class TomayakenStack extends Stack {
       },
       removalPolicy: RemovalPolicy.DESTROY,
     });
-    // スタックは残したまま、使っていない間は DB が自動で休む（0 ACU）。休んでいる間は
-    // ストレージ代だけになる。休んだあとの最初の接続は、起き上がるまで 15 秒ほど待つ
-    // （docs/infrastructure.md「運用」）
-    const db = new rds.DatabaseCluster(this, "Database", {
-      engine: rds.DatabaseClusterEngine.auroraPostgres({
-        version: rds.AuroraPostgresEngineVersion.VER_17_9,
+    // 無料プランの対象（db.t4g.micro・Single-AZ）。Aurora は無料プランでは作れず、
+    // RDS Proxy は無料プランの対象外なので使わない（docs/infrastructure.md「DB接続」）
+    const db = new rds.DatabaseInstance(this, "Database", {
+      engine: rds.DatabaseInstanceEngine.postgres({
+        version: rds.PostgresEngineVersion.VER_17,
       }),
-      writer: rds.ClusterInstance.serverlessV2("Writer"),
-      serverlessV2MinCapacity: 0,
-      serverlessV2MaxCapacity: 2,
-      // デモの途中の短い空き時間では休まないよう、既定（5 分）より長めにする
-      serverlessV2AutoPauseDuration: Duration.minutes(10),
+      instanceType: ec2.InstanceType.of(
+        ec2.InstanceClass.T4G,
+        ec2.InstanceSize.MICRO,
+      ),
       vpc,
       vpcSubnets: isolated,
       securityGroups: [dbSg],
-      defaultDatabaseName: DB_NAME,
+      multiAz: false,
+      publiclyAccessible: false,
+      databaseName: DB_NAME,
       credentials: rds.Credentials.fromSecret(dbSecret),
+      // API の Lambda は IAM 認証で入る
+      iamAuthentication: true,
+      allocatedStorage: 20,
       storageEncrypted: true,
-      // Aurora は自動バックアップを止められないので最短の 1 日にする。
-      // デモ環境なので、削除時は最終スナップショットを取らずにデータごと消す
-      backup: { retention: Duration.days(1) },
+      // 使い終わったら消す前提なのでバックアップは取らず、削除時にデータごと消す
+      backupRetention: Duration.days(0),
+      deleteAutomatedBackups: true,
       deletionProtection: false,
       removalPolicy: RemovalPolicy.DESTROY,
     });
     db.connections.allowDefaultPortFrom(lambdaSg, "Lambda to PostgreSQL");
 
+    // マイグレーションの Lambda だけがマスターのパスワードで入る。
     // Lambda は Secrets Manager に接続できない（NAT も VPC Endpoint もない）ので、
     // デプロイ時に CloudFormation の動的参照で値を埋め込む（docs/infrastructure.md「環境変数」）
     const databaseUrl = Fn.join("", [
       `postgresql://${DB_USER}:`,
       dbSecret.secretValueFromJson("password").unsafeUnwrap(),
       "@",
-      db.clusterEndpoint.hostname,
+      db.dbInstanceEndpointAddress,
       ":",
-      db.clusterEndpoint.port.toString(),
-      // SSL で接続する。VPC 内の通信なので証明書の検証は省く
+      db.dbInstanceEndpointPort,
+      // RDS の PostgreSQL は SSL 必須。VPC 内の通信なので証明書の検証は省く
       `/${DB_NAME}?sslmode=no-verify`,
     ]);
 
@@ -182,14 +197,14 @@ export class TomayakenStack extends Stack {
       // pg などの CommonJS を ESM に同梱するため、require を用意する
       banner:
         "import { createRequire as __createRequire } from 'node:module'; const require = __createRequire(import.meta.url);",
-      // pg-native は使わない（pg が見つからなければ無視する任意の依存）
-      externalModules: ["pg-native", "@aws-sdk/*"],
+      // pg-native は使わない（pg が見つからなければ無視する任意の依存）。
+      // @aws-sdk/rds-signer は Lambda のランタイムに含まれるとは限らないので、外さずに同梱する
+      externalModules: ["pg-native"],
       sourceMap: true,
     };
     const environment = {
       NODE_ENV: "production",
       NODE_OPTIONS: "--enable-source-maps",
-      DATABASE_URL: databaseUrl,
       // docs/infrastructure.md「DB接続」: Lambda からは接続プールサイズ 1 で直接接続する
       DB_POOL_MAX: "1",
     };
@@ -200,13 +215,22 @@ export class TomayakenStack extends Stack {
       entry: join(REPO_ROOT, "src", "lambda.ts"),
       handler: "handler",
       timeout: Duration.seconds(29),
+      // DB への接続数の上限にもなる（TomayakenStackProps.apiConcurrency のコメント）
+      reservedConcurrentExecutions: props.apiConcurrency,
       bundling,
       environment: {
         ...environment,
+        // パスワードは渡さず、IAM 認証で入る（src/db/client.ts）
+        DB_IAM_AUTH: "true",
+        DB_HOST: db.dbInstanceEndpointAddress,
+        DB_PORT: db.dbInstanceEndpointPort,
+        DB_NAME,
+        DB_USER: DB_APP_USER,
         ADMIN_TOKEN: adminToken.secretValue.unsafeUnwrap(),
         CORS_ORIGIN: [adminWebUrl, ...(props.extraCorsOrigins ?? [])].join(","),
       },
     });
+    db.grantConnect(apiFn, DB_APP_USER);
 
     // マイグレーションと seed を流す。API Gateway には公開せず、aws lambda invoke で呼ぶ
     const migrateFn = new nodejs.NodejsFunction(this, "MigrateFunction", {
@@ -227,7 +251,12 @@ export class TomayakenStack extends Stack {
           ],
         },
       },
-      environment,
+      environment: {
+        ...environment,
+        DATABASE_URL: databaseUrl,
+        // マイグレーションのあと、API の Lambda が使うユーザーを用意する（src/migrate.ts）
+        DB_APP_USER,
+      },
     });
 
     // --- API Gateway（HTTP API）: すべてのパスを API の Lambda に渡す ---
@@ -235,6 +264,15 @@ export class TomayakenStack extends Stack {
     const httpApi = new apigwv2.HttpApi(this, "HttpApi", {
       description: "Tomayaken API",
       defaultIntegration: new HttpLambdaIntegration("ApiIntegration", apiFn),
+      // スロットリングを付けるため、既定のステージは自分で作る
+      createDefaultStage: false,
+    });
+    // 流量の上限。超えた分は Lambda に届く前に 429 で返す。
+    // 発表で数十台の端末から使う程度を想定し、それより十分大きくしておく
+    httpApi.addStage("DefaultStage", {
+      stageName: "$default",
+      autoDeploy: true,
+      throttle: { rateLimit: 50, burstLimit: 100 },
     });
 
     // --- 出力 ---

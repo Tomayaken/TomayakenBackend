@@ -32,6 +32,7 @@
     "url": "git+https://github.com/Tomayaken/TomayakenBackend.git"
   },
   "dependencies": {
+    "@aws-sdk/rds-signer": "^3.1186.0",
     "@hono/node-server": "^2.1.6",
     "@hono/swagger-ui": "^0.6.2",
     "@hono/zod-openapi": "^1.6.3",
