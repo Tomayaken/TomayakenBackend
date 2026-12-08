@@ -1,20 +1,16 @@
 import { eq } from "drizzle-orm";
-import { beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { app } from "../../src/app.js";
 import { checkins, disasters } from "../../src/db/schema.js";
 import { SEED_IDS, seed } from "../../src/db/seed.js";
 import * as checkinService from "../../src/services/checkin-service.js";
+import { ADMIN_AUTH as ADMIN } from "../admin-auth.js";
 import { createCheckin, createDisaster, createUser } from "./fixtures.js";
 import { testDb } from "./helpers.js";
 
 const db = testDb();
 const S = SEED_IDS.shelters;
 const MISSING_ID = "01a19fe0-0000-7000-8000-000000000000";
-const ADMIN = { Authorization: "Bearer test-admin-token" };
-
-beforeAll(() => {
-  process.env.ADMIN_TOKEN = "test-admin-token";
-});
 
 beforeEach(async () => {
   await seed(db);

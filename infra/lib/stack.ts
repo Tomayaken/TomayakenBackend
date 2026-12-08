@@ -8,9 +8,11 @@ import {
   type StackProps,
 } from "aws-cdk-lib";
 import * as apigwv2 from "aws-cdk-lib/aws-apigatewayv2";
+import { HttpJwtAuthorizer } from "aws-cdk-lib/aws-apigatewayv2-authorizers";
 import { HttpLambdaIntegration } from "aws-cdk-lib/aws-apigatewayv2-integrations";
 import * as cloudfront from "aws-cdk-lib/aws-cloudfront";
 import * as origins from "aws-cdk-lib/aws-cloudfront-origins";
+import type * as cognito from "aws-cdk-lib/aws-cognito";
 import * as ec2 from "aws-cdk-lib/aws-ec2";
 import * as lambda from "aws-cdk-lib/aws-lambda";
 import * as nodejs from "aws-cdk-lib/aws-lambda-nodejs";
@@ -40,6 +42,9 @@ export type TomayakenStackProps = StackProps & {
    * 上限を引き上げたら、例えば 20 を指定する
    */
   apiConcurrency?: number;
+  /** 運営者のユーザープールとクライアント（lib/auth-stack.ts）。管理者APIの JWT の検証に使う */
+  userPool: cognito.IUserPool;
+  userPoolClient: cognito.IUserPoolClient;
 };
 
 /**
@@ -48,7 +53,7 @@ export type TomayakenStackProps = StackProps & {
  * DB・S3 は削除時にデータごと消える設定にしている。
  */
 export class TomayakenStack extends Stack {
-  constructor(scope: Construct, id: string, props: TomayakenStackProps = {}) {
+  constructor(scope: Construct, id: string, props: TomayakenStackProps) {
     super(scope, id, props);
 
     // --- ネットワーク: Private Isolated サブネットだけ（NAT Gateway なし） ---
@@ -136,13 +141,6 @@ export class TomayakenStack extends Stack {
       `/${DB_NAME}?sslmode=no-verify`,
     ]);
 
-    // 管理者 API のトークン。ランダムな長い値を生成する
-    const adminToken = new secretsmanager.Secret(this, "AdminToken", {
-      description: "Tomayaken ADMIN_TOKEN (Bearer token for /api/v1/admin/*)",
-      generateSecretString: { passwordLength: 48, excludePunctuation: true },
-      removalPolicy: RemovalPolicy.DESTROY,
-    });
-
     // --- 管理画面: S3 + CloudFront ---
     const adminWebBucket = new s3.Bucket(this, "AdminWebBucket", {
       blockPublicAccess: s3.BlockPublicAccess.BLOCK_ALL,
@@ -172,6 +170,7 @@ export class TomayakenStack extends Stack {
       },
     );
     const adminWebUrl = `https://${distribution.distributionDomainName}`;
+    const corsOrigins = [adminWebUrl, ...(props.extraCorsOrigins ?? [])];
 
     // --- Lambda ---
     const functionDefaults = (
@@ -226,8 +225,9 @@ export class TomayakenStack extends Stack {
         DB_PORT: db.dbInstanceEndpointPort,
         DB_NAME,
         DB_USER: DB_APP_USER,
-        ADMIN_TOKEN: adminToken.secretValue.unsafeUnwrap(),
-        CORS_ORIGIN: [adminWebUrl, ...(props.extraCorsOrigins ?? [])].join(","),
+        // 管理者の JWT は API Gateway のオーソライザーが検証する（src/middleware/admin-auth.ts）
+        ADMIN_AUTH_MODE: "apigw",
+        CORS_ORIGIN: corsOrigins.join(","),
       },
     });
     db.grantConnect(apiFn, DB_APP_USER);
@@ -260,12 +260,43 @@ export class TomayakenStack extends Stack {
     });
 
     // --- API Gateway（HTTP API）: すべてのパスを API の Lambda に渡す ---
-    // CORS は Hono（src/app.ts）が CORS_ORIGIN を見て返すので、API Gateway では設定しない
+    const apiIntegration = new HttpLambdaIntegration("ApiIntegration", apiFn);
     const httpApi = new apigwv2.HttpApi(this, "HttpApi", {
       description: "Tomayaken API",
-      defaultIntegration: new HttpLambdaIntegration("ApiIntegration", apiFn),
+      defaultIntegration: apiIntegration,
       // スロットリングを付けるため、既定のステージは自分で作る
       createDefaultStage: false,
+      // CORS は API Gateway で返す。オーソライザーで止めたリクエストは Lambda（Hono）に
+      // 届かないので、Hono の CORS では、ブラウザが 401 を読めず CORS のエラーになってしまう。
+      // プリフライト（OPTIONS）も API Gateway が返すので、オーソライザーに止められない
+      corsPreflight: {
+        allowOrigins: corsOrigins,
+        allowMethods: [apigwv2.CorsHttpMethod.ANY],
+        allowHeaders: ["Authorization", "Content-Type"],
+        maxAge: Duration.hours(1),
+      },
+    });
+
+    // 管理者API: API Gateway の JWT オーソライザーで、Cognito のアクセストークンを検証する。
+    // 署名・発行元・有効期限・クライアント（client_id）を見て、通ったものだけを Lambda に渡す。
+    // Lambda は外に出られず、Cognito の公開鍵（JWKS）を取りに行けないので、検証はここで行う
+    const adminAuthorizer = new HttpJwtAuthorizer(
+      "AdminAuthorizer",
+      `https://cognito-idp.${this.region}.amazonaws.com/${props.userPool.userPoolId}`,
+      { jwtAudience: [props.userPoolClient.userPoolClientId] },
+    );
+    httpApi.addRoutes({
+      path: "/api/v1/admin/{proxy+}",
+      // OPTIONS は含めない（プリフライトは上の corsPreflight で API Gateway が返す）
+      methods: [
+        apigwv2.HttpMethod.GET,
+        apigwv2.HttpMethod.POST,
+        apigwv2.HttpMethod.PUT,
+        apigwv2.HttpMethod.PATCH,
+        apigwv2.HttpMethod.DELETE,
+      ],
+      integration: apiIntegration,
+      authorizer: adminAuthorizer,
     });
     // 流量の上限。超えた分は Lambda に届く前に 429 で返す。
     // 発表で数十台の端末から使う程度を想定し、それより十分大きくしておく
@@ -284,11 +315,6 @@ export class TomayakenStack extends Stack {
       value: migrateFn.functionName,
       description:
         "マイグレーションと seed を流す Lambda（aws lambda invoke で呼ぶ）",
-    });
-    new CfnOutput(this, "AdminTokenSecretArn", {
-      value: adminToken.secretArn,
-      description:
-        "ADMIN_TOKEN の Secret（aws secretsmanager get-secret-value で取り出す）",
     });
     new CfnOutput(this, "AdminWebUrl", {
       value: adminWebUrl,

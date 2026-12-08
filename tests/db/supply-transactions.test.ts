@@ -1,5 +1,5 @@
 import { and, count, eq } from "drizzle-orm";
-import { beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { app } from "../../src/app.js";
 import {
   disasters,
@@ -8,17 +8,13 @@ import {
 } from "../../src/db/schema.js";
 import { SEED_IDS, seed } from "../../src/db/seed.js";
 import * as supplyService from "../../src/services/supply-service.js";
+import { ADMIN_AUTH as ADMIN } from "../admin-auth.js";
 import { testDb } from "./helpers.js";
 
 const db = testDb();
 const S = SEED_IDS.shelters;
 const P = SEED_IDS.supplies;
 const UNKNOWN_ID = "01a19fe0-0000-7000-8000-000000000000";
-const ADMIN = { Authorization: "Bearer test-admin-token" };
-
-beforeAll(() => {
-  process.env.ADMIN_TOKEN = "test-admin-token";
-});
 
 beforeEach(async () => {
   await seed(db);

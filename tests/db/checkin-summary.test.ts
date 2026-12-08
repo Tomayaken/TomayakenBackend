@@ -2,6 +2,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { app } from "../../src/app.js";
 import { SEED_IDS, seed } from "../../src/db/seed.js";
 import { closeDisaster } from "../../src/services/disaster-service.js";
+import { ADMIN_AUTH } from "../admin-auth.js";
 import { createCheckin, createDisaster, createUser } from "./fixtures.js";
 import { testDb } from "./helpers.js";
 
@@ -26,15 +27,13 @@ const zeroSummary = {
 };
 
 async function requestSummary(id: string = shelterId, authorized = true) {
-  vi.stubEnv("ADMIN_TOKEN", "summary-test-token");
   return app.request(`/api/v1/admin/shelters/${id}/checkins/summary`, {
-    headers: authorized ? { Authorization: "Bearer summary-test-token" } : {},
+    headers: authorized ? ADMIN_AUTH : {},
   });
 }
 
 afterEach(() => {
   vi.useRealTimers();
-  vi.unstubAllEnvs();
 });
 
 it("aggregates only current occupants of this shelter and omits individual details", async () => {

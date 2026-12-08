@@ -1,23 +1,15 @@
 import { eq } from "drizzle-orm";
 import { v7 as uuidv7 } from "uuid";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { app } from "../../src/app.js";
 import { checkins, disasters, shelters } from "../../src/db/schema.js";
+import { ADMIN_AUTH as auth } from "../admin-auth.js";
 import { createCheckin, createDisaster, createUser } from "./fixtures.js";
 import { testDb } from "./helpers.js";
 
 const db = testDb();
 const activePath = "/api/v1/disasters/active";
 const adminPath = "/api/v1/admin/disasters";
-const auth = { Authorization: "Bearer test-admin-token" };
-
-beforeEach(() => {
-  vi.stubEnv("ADMIN_TOKEN", "test-admin-token");
-});
-
-afterEach(() => {
-  vi.unstubAllEnvs();
-});
 
 function start(name: string) {
   return app.request(adminPath, {

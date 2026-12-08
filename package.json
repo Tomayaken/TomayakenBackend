@@ -12,6 +12,7 @@
     "start": "tsx --env-file-if-exists=.env src/server.ts",
     "openapi": "tsx src/scripts/export-openapi.ts",
     "smoke": "tsx src/scripts/smoke.ts",
+    "admin:token": "tsx src/scripts/dev-admin-token.ts",
     "worker:dev": "wrangler dev",
     "deploy:staging": "wrangler deploy",
     "test": "vitest run --project unit",
@@ -41,6 +42,7 @@
     "@hono/zod-openapi": "^1.6.3",
     "drizzle-orm": "^0.45.4",
     "hono": "^4.13.16",
+    "jose": "^6.3.0",
     "pg": "^8.23.1",
     "uuid": "^14.0.3",
     "zod": "^4.6.7"

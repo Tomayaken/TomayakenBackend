@@ -17,7 +17,7 @@
 | API のベース URL | <https://tomayaken-backend-staging.fuyu28.workers.dev/api/v1> |
 | APIドキュメント（Swagger UI） | <https://tomayaken-backend-staging.fuyu28.workers.dev/api/v1/docs> |
 
-- 管理者APIのトークン（`ADMIN_TOKEN`）は、ローカルとは別の値を使う。必要な人はメンテナーに聞く。
+- 管理者APIは、運営者の Cognito のアカウントでログインして受け取ったトークンで呼ぶ。アカウントが必要な人はメンテナーに聞く。
 - 構成と運用の手順は [docs/infrastructure.md](./docs/infrastructure.md#staging-環境) を参照。
 
 ## 本番環境（AWS）
