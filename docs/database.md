@@ -80,6 +80,10 @@
 | household_id | uuid | FK → households.id, NOT NULL | |
 | name | text | NOT NULL | |
 | has_device | boolean | NOT NULL, 既定 false | アプリから自分で登録した利用者（端末を持つ本人）なら true |
+| gender | text | CHECK (`male` / `female` / `other` / `unanswered`) | 未入力は NULL |
+| birth_year_month | text | CHECK (`YYYY-MM`、1900-01以降) | 生まれた年月。年齢区分は保存せず計算する |
+| care_needs | text[] | 値は api.md の配慮の種類 | 空の配列は「配慮は不要」、NULL は未入力 |
+| care_needs_other | text | `other` があるときだけ非NULL、1〜100文字 | 「その他」の内容（健康に関する情報が入りうる） |
 | created_at | timestamptz | NOT NULL | |
 | updated_at | timestamptz | NOT NULL | |
 
@@ -87,7 +91,10 @@
 - 端末を持たない家族は同じ `household_id` のユーザーとして追加する（`has_device = false`）。
 - `X-User-Id` として使えるのは `has_device = true` の利用者だけ。家族のIDは世帯の画面や管理画面に表示されるので、家族のIDでは認証を通さず、`PUT /users/:userId` での登録・改名もさせない。
 - 同じ世帯のメンバーは互いにチェックイン・チェックアウトできる（上下関係はない）。
-- 将来追加しうる項目: `age_group`, `special_notes`, `emergency_contact`
+- 属性（`gender` 〜 `care_needs_other`）は災害をまたいで使う。アプリを入れたときに事前に登録しておき、到着予測と物資の必要量の計算に使う（[api.md](./api.md#属性)）。
+- 端末を持たない家族を外すときは、新しい単独世帯を作り、その利用者の `household_id` を移す。利用者 ID と過去のチェックインへの参照は保持する。元の世帯の一覧・人数・チェックイン対象からは外れる。取り外しとチェックインは元の世帯行を `FOR NO KEY UPDATE` でロックしてから所属を確認し、取り外しは滞在中の記録がない場合だけ行う。
+- 世帯から外した家族も、過去のチェックインの記録が参照するので行は消さない（外し方は #31 の実装で決める）。
+- 将来追加しうる項目: `emergency_contact`
 
 ## checkins
 

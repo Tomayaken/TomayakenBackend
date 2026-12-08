@@ -6,6 +6,7 @@ import {
   Checkin,
   ProxyCheckinRequest,
   ProxyCheckinResponse,
+  ShelterOccupantSummary,
 } from "../../schemas/checkin.js";
 import { errorResponses, jsonBody, jsonContent } from "../../schemas/common.js";
 import { CheckinIdParam, ShelterIdParam } from "../../schemas/params.js";
@@ -18,10 +19,30 @@ const listCheckins = createRoute({
   path: "/admin/shelters/{shelterId}/checkins",
   tags: ["Admin"],
   summary: "避難者一覧",
+  description: "user に保存済みの属性と年齢区分を含める。",
   security: adminSecurity,
   request: { params: ShelterIdParam, query: AdminCheckinQuery },
   responses: {
     200: jsonContent(AdminCheckinItems, "避難者一覧"),
+    ...errorResponses("INVALID_REQUEST", "UNAUTHORIZED", "SHELTER_NOT_FOUND"),
+  },
+});
+
+const getOccupantSummary = createRoute({
+  operationId: "getOccupantSummary",
+  method: "get",
+  path: "/admin/shelters/{shelterId}/checkins/summary",
+  tags: ["Admin"],
+  summary: "滞在者の属性別の人数",
+  description: [
+    "activeな災害で、いま避難所に滞在している（チェックアウトしていない）人を、年齢区分・性別・配慮項目ごとに数える。",
+    "- 年齢区分はリクエスト時点の日本時間の年月で計算する。",
+    "- activeな災害がなければ、エラーにせずすべて 0 を返す。",
+  ].join("\n"),
+  security: adminSecurity,
+  request: { params: ShelterIdParam },
+  responses: {
+    200: jsonContent(ShelterOccupantSummary, "属性別の人数"),
     ...errorResponses("INVALID_REQUEST", "UNAUTHORIZED", "SHELTER_NOT_FOUND"),
   },
 });
@@ -75,6 +96,10 @@ export const adminCheckinRoutes = createRouter()
       activeOnly: status === "active",
     });
     return c.json({ items }, 200);
+  })
+  .openapi(getOccupantSummary, async (c) => {
+    const { shelterId } = c.req.valid("param");
+    return c.json(await checkinService.getOccupantSummary(shelterId), 200);
   })
   .openapi(proxyCheckin, () => notImplemented())
   .openapi(proxyCheckout, async (c) => {

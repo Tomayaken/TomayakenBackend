@@ -5,5 +5,6 @@ cdk.out/
 # デプロイ先のアカウントIDを含み、人によって違うのでコミットしない
 cdk.context.json
 .env
+.wrangler/
 .claude/worktrees/
 personas/

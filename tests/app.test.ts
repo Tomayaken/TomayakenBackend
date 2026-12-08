@@ -15,7 +15,7 @@ describe("OpenAPI", () => {
     const ops = Object.values(doc.paths ?? {}).flatMap((path) =>
       Object.values(path as Record<string, { operationId?: string }>),
     );
-    expect(ops).toHaveLength(20);
+    expect(ops).toHaveLength(23);
     expect(ops.every((op) => op.operationId)).toBe(true);
   });
 
@@ -160,5 +160,50 @@ describe("管理者の認証（Bearer）", () => {
     expect(await res.json()).toMatchObject({
       error: { code: "INVALID_REQUEST" },
     });
+  });
+});
+
+// 属性の保存（#31）は仕様だけ先に定義している。DBを使わずに確かめられる範囲を見る
+describe("利用者の属性（PUT /users/:userId）", () => {
+  const putUser = (body: unknown) =>
+    app.request(`/api/v1/users/${USER_ID}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+
+  it.each([
+    ["形式が YYYY-MM でない", "2024-5"],
+    ["月が範囲外", "2024-13"],
+    ["未来の年月", "9999-01"],
+    ["1900年より前", "1899-12"],
+  ])("生まれた年月が不正なら INVALID_REQUEST（%s）", async (_, value) => {
+    const res = await putUser({ name: "山田太郎", birthYearMonth: value });
+    expect(res.status).toBe(400);
+    expect(await res.json()).toMatchObject({
+      error: { code: "INVALID_REQUEST" },
+    });
+  });
+
+  it("性別が決められた値でなければ INVALID_REQUEST", async () => {
+    const res = await putUser({ name: "山田太郎", gender: "unknown" });
+    expect(res.status).toBe(400);
+  });
+
+  it.each([
+    ["重複", { careNeeds: ["mobility", "mobility"] }],
+    ["決められた値でない", { careNeeds: ["wheelchair"] }],
+    [
+      "other なしで自由記述",
+      { careNeeds: ["mobility"], careNeedsOther: "ペースメーカー" },
+    ],
+    ["配慮なしで自由記述", { careNeeds: [], careNeedsOther: "ペースメーカー" }],
+    [
+      "自由記述が長すぎる",
+      { careNeeds: ["other"], careNeedsOther: "あ".repeat(101) },
+    ],
+  ])("配慮の種類が不正なら INVALID_REQUEST（%s）", async (_, attributes) => {
+    const res = await putUser({ name: "山田太郎", ...attributes });
+    expect(res.status).toBe(400);
   });
 });

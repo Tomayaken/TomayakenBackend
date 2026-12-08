@@ -1,7 +1,10 @@
 import { getDb } from "../db/client.js";
 import { AppError } from "../errors/app-error.js";
 import * as checkinRepository from "../repositories/checkin-repository.js";
+import * as disasterRepository from "../repositories/disaster-repository.js";
 import * as shelterRepository from "../repositories/shelter-repository.js";
+import * as userRepository from "../repositories/user-repository.js";
+import { attributePatch, withAgeGroup } from "./member-attributes.js";
 
 /** 日時を API の形式（ISO 文字列）にする。チェックインを返す関数はすべてこれを通す */
 function toCheckin<T extends { checkedInAt: Date; checkedOutAt: Date | null }>(
@@ -22,6 +25,7 @@ export async function listShelterCheckins(
   shelterId: string,
   { activeOnly }: { activeOnly: boolean },
 ) {
+  const now = new Date();
   const db = getDb();
   if (!(await shelterRepository.existsById(db, shelterId))) {
     throw new AppError("SHELTER_NOT_FOUND");
@@ -31,7 +35,41 @@ export async function listShelterCheckins(
     shelterId,
     { activeOnly },
   );
-  return rows.map(toCheckin);
+  return rows.map((row) => ({
+    ...toCheckin(row),
+    user: withAgeGroup(row.user, now),
+  }));
+}
+
+export async function getOccupantSummary(shelterId: string) {
+  const rows = await listShelterCheckins(shelterId, { activeOnly: true });
+  const summary = {
+    total: rows.length,
+    byAgeGroup: { infant: 0, child: 0, adult: 0, elderly: 0, unknown: 0 },
+    byGender: { male: 0, female: 0, other: 0, unanswered: 0, unknown: 0 },
+    byCareNeed: {
+      mobility: 0,
+      nursing_care: 0,
+      pregnancy: 0,
+      food_allergy: 0,
+      medical: 0,
+      visual: 0,
+      hearing: 0,
+      other: 0,
+    },
+    withCareNeeds: 0,
+    careNeedsUnknown: 0,
+  };
+  for (const { user } of rows) {
+    summary.byAgeGroup[user.ageGroup ?? "unknown"]++;
+    summary.byGender[user.gender ?? "unknown"]++;
+    if (user.careNeeds === null) summary.careNeedsUnknown++;
+    else if (user.careNeeds.length > 0) {
+      summary.withCareNeeds++;
+      for (const need of user.careNeeds) summary.byCareNeed[need]++;
+    }
+  }
+  return summary;
 }
 
 /** 管理画面からの代理チェックアウト。世帯の制約はない */
@@ -42,4 +80,121 @@ export async function proxyCheckout(checkinId: string) {
 
   const existing = await checkinRepository.findById(db, checkinId);
   throw new AppError(existing ? "NOT_CHECKED_IN" : "CHECKIN_NOT_FOUND");
+}
+
+export function checkIn(
+  user: userRepository.UserRow,
+  shelterId: string,
+  userIds = [user.id],
+  attributes: (Partial<userRepository.Attributes> & { userId: string })[] = [],
+) {
+  const ids = [...new Set(userIds.map((id) => id.toLowerCase()))];
+  const patches = new Map<string, Partial<userRepository.Attributes>>();
+  for (const { userId, ...patch } of attributes) {
+    const id = userId.toLowerCase();
+    if (!ids.includes(id) || patches.has(id))
+      throw new AppError("INVALID_REQUEST");
+    patches.set(id, patch);
+  }
+  return getDb().transaction(async (tx) => {
+    await userRepository.lockHousehold(tx, user.householdId);
+    const members = await userRepository.findByHouseholdId(
+      tx,
+      user.householdId,
+    );
+    const memberIds = new Set(members.map((member) => member.id));
+    if (ids.some((id) => !memberIds.has(id))) throw new AppError("FORBIDDEN");
+    if (!(await shelterRepository.existsById(tx, shelterId))) {
+      throw new AppError("SHELTER_NOT_FOUND");
+    }
+    const disaster = await disasterRepository.findActive(tx, "share");
+    if (!disaster) throw new AppError("NO_ACTIVE_DISASTER");
+
+    const conflicts: {
+      userId: string;
+      checkinId: string;
+      shelter: { id: string; name: string };
+    }[] = [];
+    const rows = new Map<string, checkinRepository.CheckinRow>();
+    for (const userId of [...ids].sort()) {
+      while (!rows.has(userId)) {
+        const [existing] = await checkinRepository.findActiveByUsers(
+          tx,
+          [userId],
+          "update",
+        );
+        if (existing) {
+          const { shelterName, ...row } = existing;
+          if (row.shelterId !== shelterId.toLowerCase()) {
+            conflicts.push({
+              userId,
+              checkinId: row.id,
+              shelter: { id: row.shelterId, name: shelterName },
+            });
+          }
+          rows.set(userId, row);
+        } else {
+          const row = await checkinRepository.insertIfAbsent(tx, {
+            userId,
+            shelterId,
+            disasterId: disaster.id,
+          });
+          if (row) rows.set(userId, row);
+        }
+      }
+    }
+    if (conflicts.length) {
+      throw new AppError("ALREADY_CHECKED_IN", undefined, { conflicts });
+    }
+    for (const id of [...patches.keys()].sort()) {
+      const patch = patches.get(id);
+      if (!patch) continue;
+      const current = await userRepository.lockUser(tx, id);
+      await userRepository.updateMember(tx, id, attributePatch(current, patch));
+    }
+    return {
+      items: ids.map((id) => {
+        const row = rows.get(id);
+        if (!row) throw new Error("Missing check-in result");
+        return toCheckin(row);
+      }),
+    };
+  });
+}
+
+export async function checkOut(
+  user: userRepository.UserRow,
+  checkinId: string,
+) {
+  const db = getDb();
+  const existing = await checkinRepository.findById(db, checkinId);
+  if (!existing) throw new AppError("CHECKIN_NOT_FOUND");
+  const member = await userRepository.findById(db, existing.userId);
+  if (member?.householdId !== user.householdId) throw new AppError("FORBIDDEN");
+  return proxyCheckout(checkinId);
+}
+
+export async function getMyCheckins(user: userRepository.UserRow) {
+  const db = getDb();
+  const members = await userRepository.findByHouseholdId(db, user.householdId);
+  const rows = await checkinRepository.findActiveByUsers(
+    db,
+    members.map((member) => member.id),
+  );
+  const byUser = new Map(rows.map((row) => [row.userId, row]));
+  return {
+    items: members.map(({ id, name }) => {
+      const row = byUser.get(id);
+      return {
+        user: { id, name },
+        checkin: row
+          ? {
+              id: row.id,
+              shelter: { id: row.shelterId, name: row.shelterName },
+              checkedInAt: row.checkedInAt.toISOString(),
+            }
+          : null,
+      };
+    }),
+  };
 }

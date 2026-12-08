@@ -9,6 +9,13 @@ import { testDb } from "./helpers.js";
 const db = testDb();
 const USER_ID = "01a19fe0-339a-77ad-8adf-2fd52c8110fa";
 const UNREGISTERED_ID = "01a19fe0-0000-7000-8000-000000000000";
+const emptyAttributes = {
+  gender: null,
+  birthYearMonth: null,
+  careNeeds: null,
+  careNeedsOther: null,
+  ageGroup: null,
+};
 
 async function countRows() {
   const [h] = await db.select({ n: count() }).from(households);
@@ -41,7 +48,7 @@ describe("userService.putUser", () => {
     expect(user).toMatchObject({ id: USER_ID, name: "山田太郎" });
     expect(await countRows()).toEqual({ households: 1, users: 1 });
     expect((await userService.getHousehold(user)).members).toEqual([
-      { id: USER_ID, name: "山田太郎" },
+      { id: USER_ID, name: "山田太郎", hasDevice: true, ...emptyAttributes },
     ]);
   });
 
@@ -52,6 +59,7 @@ describe("userService.putUser", () => {
       id: USER_ID,
       name: "山田 太郎",
       householdId: first.householdId,
+      ...emptyAttributes,
     });
     expect(await countRows()).toEqual({ households: 1, users: 1 });
   });
@@ -65,8 +73,8 @@ describe("userService.putUser", () => {
     });
 
     expect((await userService.getHousehold(me)).members).toEqual([
-      { id: USER_ID, name: "山田太郎" },
-      { id: member.id, name: "山田花子" },
+      { id: USER_ID, name: "山田太郎", hasDevice: true, ...emptyAttributes },
+      { id: member.id, name: "山田花子", hasDevice: false, ...emptyAttributes },
     ]);
     expect(await countRows()).toEqual({ households: 1, users: 2 });
   });
@@ -98,8 +106,13 @@ describe("userService の世帯", () => {
     expect(await userService.getHousehold(me)).toEqual({
       id: me.householdId,
       members: [
-        { id: USER_ID, name: "山田太郎" },
-        { id: member.id, name: "山田花子" },
+        { id: USER_ID, name: "山田太郎", hasDevice: true, ...emptyAttributes },
+        {
+          id: member.id,
+          name: "山田花子",
+          hasDevice: false,
+          ...emptyAttributes,
+        },
       ],
     });
   });
@@ -111,6 +124,11 @@ describe("PUT /api/v1/users/:userId", () => {
     expect(res.status).toBe(200);
     // 内部の項目（hasDevice）は返さない
     expect(Object.keys((await res.json()) as object).sort()).toEqual([
+      "ageGroup",
+      "birthYearMonth",
+      "careNeeds",
+      "careNeedsOther",
+      "gender",
       "householdId",
       "id",
       "name",
@@ -142,11 +160,19 @@ describe("世帯の API（登録 → 家族の追加 → 世帯の取得）", ()
 
     const res = await app.request("/api/v1/me/household", asUser(USER_ID));
     expect(res.status).toBe(200);
+    // 属性の保存（#31）を実装するまでは、属性はすべて null
+    const noAttributes = {
+      gender: null,
+      birthYearMonth: null,
+      careNeeds: null,
+      careNeedsOther: null,
+      ageGroup: null,
+    };
     expect(await res.json()).toEqual({
       id: member.householdId,
       members: [
-        { id: USER_ID, name: "山田太郎" },
-        { id: member.id, name: "山田花子" },
+        { id: USER_ID, name: "山田太郎", hasDevice: true, ...noAttributes },
+        { id: member.id, name: "山田花子", hasDevice: false, ...noAttributes },
       ],
     });
   });

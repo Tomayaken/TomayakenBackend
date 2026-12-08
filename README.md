@@ -1,175 +1,70 @@
 # TomayakenBackend
 
-避難所DX のバックエンド。設計書は [docs/](./docs/README.md) を参照。
+避難所DX のバックエンド。Hono + Drizzle + PostgreSQL で作っている。
 
-## 必要なもの
-
-| ツール | 用途 |
+| ドキュメント | 内容 |
 | --- | --- |
-| [mise](https://mise.jdx.dev/) | Node.js のバージョン管理。`mise.toml` で Node.js 24 に固定している（本番の Lambda と同じ） |
-| Docker（Docker Compose v2） | ローカルの PostgreSQL |
+| [docs/](./docs/README.md) | 設計書（全体設計・DB・API・実行環境） |
+| [docs/development.md](./docs/development.md) | 起動と開発の詳しい手順、scripts の一覧 |
+| [AGENTS.md](./AGENTS.md) | コードを変えるときのルール（コーディングエージェントもこれを読む） |
 
-mise を使わない場合は、Node.js 24 を別の方法で入れてもよい。
+## staging 環境
 
-## セットアップ
+`dev` ブランチの最新が、Cloudflare Workers の staging 環境で動いている。管理画面やアプリを開発するときは、バックエンドをローカルで起動せずにこちらを使える。
 
-### 1. Node.js
+| | URL |
+| --- | --- |
+| API のベース URL | <https://tomayaken-backend-staging.fuyu28.workers.dev/api/v1> |
+| APIドキュメント（Swagger UI） | <https://tomayaken-backend-staging.fuyu28.workers.dev/api/v1/docs> |
+
+- 管理者APIのトークン（`ADMIN_TOKEN`）は、ローカルとは別の値を使う。必要な人はメンテナーに聞く。
+- 構成と運用の手順は [docs/infrastructure.md](./docs/infrastructure.md#staging-環境) を参照。
+
+## 本番環境（AWS）
+
+本番環境は AWS CDK（`infra/`）で、AWS の無料プランで作れる範囲で組む。発表の日とテストのときだけ作り、使い終わったら消す。手順は [docs/infrastructure.md](./docs/infrastructure.md#デプロイと削除の手順) を参照。
+
+## ローカルで起動する
+
+API を動かして試すだけなら、Docker だけで起動できる。
 
 ```sh
-mise trust     # 初回のみ。このリポジトリの mise.toml を信頼する
-mise install   # mise.toml の Node.js 24 を入れる
-node -v        # v24.x になっていることを確認
+cp .env.example .env
+docker compose up --build
 ```
 
-シェルで mise を有効にしていれば（`mise activate`）、このディレクトリに入ると自動で Node.js 24 に切り替わる。
-
-### 2. 依存関係と環境変数
+バックエンドのコードを変えるときは、DB だけを Docker で動かし、APIサーバーはホストの Node.js 24 で動かす。
 
 ```sh
 npm install
 cp .env.example .env
+npm run db:up && npm run db:migrate && npm run db:seed
+npm run dev
 ```
 
-`.env` の値はローカル用で、そのまま使える。
-
-| 変数 | 内容 |
-| --- | --- |
-| `DATABASE_URL` | ローカルの PostgreSQL への接続文字列 |
-| `PORT` | APIサーバーのポート（既定 3000） |
-| `ADMIN_TOKEN` | 管理者APIの Bearer トークン |
-| `CORS_ORIGIN` | 許可する管理画面の Origin（カンマ区切り）。未設定なら全 Origin を許可 |
-
-### 3. データベース（Docker）
-
-```sh
-npm run db:up        # PostgreSQL 17 を起動（healthy になるまで待つ）
-npm run db:migrate   # マイグレーションを適用
-npm run db:seed      # 初期データを投入
-```
-
-- コンテナ名は `tomayakenbackend-db-1`、データは Docker ボリューム `tomayakenbackend_db-data` に保存される。
-- 停止は `npm run db:down`（データは残る）。データごと消すときは `docker compose down -v`。
-- DBの中身をやり直したいときは `npm run db:reset`（テーブルを消して、マイグレーションと seed を流し直す）。
-- ポート 5432 をほかの PostgreSQL が使っていると起動に失敗する。先にそちらを止める。
-- psql で中を見る: `docker compose exec db psql -U tomayaken -d tomayaken`
-
-### 4. APIサーバー
-
-```sh
-npm run dev   # http://localhost:3000 で起動し、ファイルの変更で再起動する
-```
-
-APIドキュメント（Swagger UI）は http://localhost:3000/api/v1/docs で見られる。
+どちらも <http://localhost:3000> で起動し、APIドキュメントは <http://localhost:3000/api/v1/docs> で見られる。2つの方法の違いや切り替え方は [docs/development.md](./docs/development.md#起動のしかた) を参照。
 
 ## 開発の流れ
 
-### コードを変えたら
+コードを変えたら、次を流してから PR を出す（PR は `dev` ブランチに向ける）。
 
 ```sh
-npm run check:fix   # format・lint の自動修正・import の並べ替え（Biome）
+npm run check:fix   # format・lint の自動修正（Biome）
 npm run typecheck   # 型チェック
-npm test            # DBを使わないテスト（Vitest）
-npm run test:db     # DBに実際につなぐテスト（先に npm run db:up）
+npm test            # DBを使わないテスト
+npm run test:db     # DBにつなぐテスト（先に npm run db:up）
 ```
 
-CI でも同じ検査を行う（[CI](#ci)）。エディタに Biome の拡張機能を入れると、保存時に整形できる。
+テストの書き方、スキーマや API を変えたときの手順は [docs/development.md](./docs/development.md) を参照。
 
-### テストの書き方
+## CI / CD
 
-テストは2種類に分けている（`vitest.config.ts` の projects）。
-
-| 種類 | 置き場所 | 実行 | 内容 |
-| --- | --- | --- | --- |
-| unit | `tests/`（`tests/db/` 以外） | `npm test` | `app.request()` でルートを確かめる。DBは使わない |
-| db | `tests/db/` | `npm run test:db` | Service や Repository を、DockerのPostgreSQLに実際につないで確かめる（DBはモックしない） |
-
-db のテストは次のように動く。
-
-- 開発用DB（`tomayaken`）とは別のテスト用DB（`tomayaken_test`）を使う。接続先は `TEST_DATABASE_URL` で変えられる。DB名が `_test` で終わらなければ実行しない。
-- 最初に1回、テスト用DBがなければ作り、スキーマを空にしてマイグレーションを流す。
-- テストの間は、`DATABASE_URL` がテスト用DBを指す。
-- テストごとに全テーブルを空にする。初期データが必要なテストは、テストの中で `seed(db)`（`src/db/seed.ts`）を呼ぶ。
-- 1つのDBを共有するので、テストファイルは並列に流さない。
-- DBへの接続は `tests/db/helpers.ts` の `testDb()` を使う。制約違反は `pgErrorCode()` で PostgreSQL のエラーコードを確かめられる。
-
-### DBのスキーマを変えたら
-
-```sh
-# src/db/schema.ts を編集してから
-npm run db:generate   # src/db/migrations/ にマイグレーションを生成
-npm run db:migrate    # ローカルDBに適用
-```
-
-生成されたマイグレーション（`src/db/migrations/` 以下の SQL と `meta/`）はすべてコミットする。マージ済みのマイグレーションは編集・再生成しない。
-
-### APIのルートやスキーマを変えたら
-
-```sh
-npm run openapi   # docs/openapi.json を更新
-```
-
-`docs/openapi.json` はクライアント（管理画面・Flutterアプリ）がコード生成に使うので、更新してコミットする。
-
-### worktree で並行作業する
-
-```sh
-git worktree add .claude/worktrees/<名前> -b <ブランチ名>
-cd .claude/worktrees/<名前>
-npm install
-cp ../../../.env .env
-```
-
-- worktree ごとに `node_modules` と `.env` が必要。
-- Docker Compose のプロジェクト名を `tomayakenbackend` に固定しているので、どの worktree から `npm run db:up` しても同じ DB コンテナを使う。スキーマの異なるブランチを行き来するときは `npm run db:reset` で揃える。
-- `.claude/worktrees/` は `.gitignore` 済み。
-
-## scripts
-
-| コマンド | 内容 |
-| --- | --- |
-| `npm run dev` | APIサーバーを起動（ファイルの変更で再起動） |
-| `npm run start` | APIサーバーを起動 |
-| `npm run check` | Biome で format・lint・import 順を検査（書き換えない） |
-| `npm run check:fix` | 上記を自動修正 |
-| `npm run lint` | lint のみ |
-| `npm run format` | format のみ（書き換える） |
-| `npm run typecheck` | 型チェック |
-| `npm test` | DBを使わないテスト（Vitest） |
-| `npm run test:db` | DBに実際につなぐテスト（テスト用DB `tomayaken_test` を使う） |
-| `npm run test:all` | 両方のテスト |
-| `npm run openapi` | OpenAPI を `docs/openapi.json` に書き出す |
-| `npm run db:up` / `db:down` | ローカルの PostgreSQL を起動 / 停止 |
-| `npm run db:generate` | `src/db/schema.ts` の変更からマイグレーションを生成 |
-| `npm run db:migrate` | マイグレーションを適用 |
-| `npm run db:seed` | 初期データを投入（何度実行しても同じ状態になる） |
-| `npm run db:reset` | ローカルDBを空にして、マイグレーションと seed を流し直す |
-| `npm run db:studio` | Drizzle Studio でDBを確認 |
-
-## lint / format
-
-[Biome](https://biomejs.dev/) で lint・format・import の並べ替えをまとめて行う。設定は `biome.json`。
-
-- インデントは半角スペース2つ、1行80文字、ダブルクォート、末尾カンマあり。
-- lint のルールは Biome の推奨セット。
-- 生成物（`src/db/migrations/`、`docs/openapi.json`）と Markdown は対象外。
-
-## CI
-
-GitHub Actions（`.github/workflows/ci.yml`）で、PR と main への push ごとに次を確認する。
-
-| ジョブ | 内容 |
-| --- | --- |
-| Lint / Typecheck / Test | `biome ci`、型チェック、DBを使わないテスト、`docs/openapi.json` が最新か、スキーマの変更にマイグレーションが揃っているか |
-| Migrate / Seed / DB Test | PostgreSQL 17 のサービスコンテナに対して、マイグレーションを適用し、seed を2回流す。そのあとDBに実際につなぐテストを流す |
-| CDK Typecheck / Synth | `infra/` の型チェックと `cdk synth`（テンプレートの生成と Lambda のバンドル）。AWS には接続しない |
-
-## 本番環境（AWS）
-
-本番環境は AWS CDK（`infra/`）で、AWS の無料プランで作れる範囲で組む。発表の日とテストのときだけ作り、使い終わったら消す。手順は [docs/infrastructure.md](docs/infrastructure.md#デプロイと削除の手順) を参照。
+- **CI**: PR ごとに、lint・型チェック・テスト・マイグレーションの確認を GitHub Actions で行う（[詳細](./docs/development.md#ci)）。
+- **CD**: `dev` に push される（PR がマージされる）と、staging の DB にマイグレーションを流し、staging にデプロイする（[詳細](./docs/infrastructure.md#デプロイと運用)）。
 
 ## 初期データ（seed）
 
-IDは固定値なので、DBを作り直しても変わらない。
+IDは固定値なので、DBを作り直しても変わらない。staging にも同じデータが入っている。
 
 | 避難所 | ID | 収容人数 | 緯度, 経度 |
 | --- | --- | --- | --- |

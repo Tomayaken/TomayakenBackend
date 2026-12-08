@@ -1,9 +1,9 @@
 import { createRoute } from "@hono/zod-openapi";
-import { notImplemented } from "../errors/app-error.js";
 import { userAuth } from "../middleware/user-auth.js";
 import { Checkin, CheckinItems, CheckinRequest } from "../schemas/checkin.js";
 import { errorResponses, jsonBody, jsonContent } from "../schemas/common.js";
 import { CheckinIdParam, ShelterIdParam } from "../schemas/params.js";
+import * as checkinService from "../services/checkin-service.js";
 import { createRouter, userSecurity } from "./router.js";
 
 const checkin = createRoute({
@@ -17,6 +17,7 @@ const checkin = createRoute({
     "- 同じ避難所に滞在中のユーザーは既存のチェックインを返す（冪等）。",
     "- 別の避難所に滞在中のユーザーが1人でもいれば、全体を取り消して ALREADY_CHECKED_IN を返す。details.conflicts に対象ユーザーと滞在先（CheckinConflict の配列）が入る。",
     "- チェックインはactiveな災害に自動で紐づく。",
+    "- attributes でチェックイン対象者の属性を同じトランザクション内で保存する。",
   ].join("\n"),
   security: userSecurity,
   middleware: [userAuth] as const,
@@ -56,5 +57,15 @@ const checkout = createRoute({
 });
 
 export const checkinRoutes = createRouter()
-  .openapi(checkin, () => notImplemented())
-  .openapi(checkout, () => notImplemented());
+  .openapi(checkin, async (c) => {
+    const { shelterId } = c.req.valid("param");
+    const { userIds, attributes } = c.req.valid("json");
+    return c.json(
+      await checkinService.checkIn(c.var.user, shelterId, userIds, attributes),
+      201,
+    );
+  })
+  .openapi(checkout, async (c) => {
+    const { checkinId } = c.req.valid("param");
+    return c.json(await checkinService.checkOut(c.var.user, checkinId), 200);
+  });
