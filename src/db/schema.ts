@@ -88,8 +88,11 @@ export const users = pgTable(
       .references(() => households.id),
     name: text("name").notNull(),
     // アプリから自分で登録した利用者（端末を持つ本人）なら true。
-    // 世帯に追加された家族・代理登録は false で、X-User-Id として使えない
+    // 世帯に追加された家族・代理登録は false で、利用者APIの認証には使えない
     hasDevice: boolean("has_device").notNull().default(false),
+    // 端末トークン（利用者APIの認証に使う）の SHA-256。登録したときに1回だけアプリに返し、
+    // サーバーにはハッシュだけを残す。端末を持たない家族・代理登録は null
+    deviceTokenHash: text("device_token_hash").unique(),
     gender: text("gender", { enum: ["male", "female", "other", "unanswered"] }),
     birthYearMonth: text("birth_year_month"),
     careNeeds: text("care_needs", {

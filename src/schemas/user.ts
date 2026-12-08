@@ -122,6 +122,17 @@ export const User = z
   })
   .openapi("User");
 
+export const RegisteredUser = User.extend({
+  deviceToken: z.string().openapi({
+    description: [
+      "端末トークン。利用者APIを呼ぶときに `Authorization: Bearer <deviceToken>` で送る。",
+      "返すのは登録したときの1回だけで、サーバーには残らない（ハッシュだけを持つ）。",
+      "なくすと同じIDでは利用者APIを使えなくなるので、端末の安全な保存場所（Keychain / Keystore）に保存する。",
+    ].join("\n"),
+    example: "q3Jv8XlZ0n6m1c3o0wQe8yGxVJ8m0T1vW2s5p7r9k4A",
+  }),
+}).openapi("RegisteredUser");
+
 export const UserRef = User.pick({ id: true, name: true }).openapi("UserRef");
 
 export const HouseholdMember = UserRef.extend({

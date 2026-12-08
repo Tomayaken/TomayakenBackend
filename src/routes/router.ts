@@ -8,5 +8,5 @@ export function createRouter() {
 }
 
 // OpenAPIのセキュリティ要件
-export const userSecurity = [{ UserId: [] }];
+export const userSecurity = [{ UserToken: [] }];
 export const adminSecurity = [{ AdminToken: [] }];

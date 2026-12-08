@@ -4,7 +4,7 @@ import { app } from "../../src/app.js";
 import { checkins, disasters, shelters, users } from "../../src/db/schema.js";
 import { SEED_IDS, seed } from "../../src/db/seed.js";
 import { closeDisaster } from "../../src/services/disaster-service.js";
-import { createUser } from "./fixtures.js";
+import { asUser, createUser } from "./fixtures.js";
 import { testDb } from "./helpers.js";
 
 const db = testDb();
@@ -33,7 +33,7 @@ async function enter(
 ) {
   return app.request(`/api/v1/shelters/${destination}/checkins`, {
     method: "POST",
-    headers: { "Content-Type": "application/json", "X-User-Id": actor },
+    headers: { "Content-Type": "application/json", ...asUser(actor) },
     body: JSON.stringify({ userIds }),
   });
 }
@@ -41,7 +41,7 @@ async function enter(
 function leave(actor: string, id: string) {
   return app.request(`/api/v1/checkins/${id}/checkout`, {
     method: "POST",
-    headers: { "X-User-Id": actor },
+    headers: asUser(actor),
   });
 }
 
@@ -69,7 +69,7 @@ it("defaults to the caller and reports every household member", async () => {
     .from(shelters)
     .where(eq(shelters.id, shelterId));
   const state = await app.request("/api/v1/me/checkins", {
-    headers: { "X-User-Id": owner.id },
+    headers: asUser(owner.id),
   });
   expect(state.status).toBe(200);
   expect(await state.json()).toEqual({

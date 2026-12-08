@@ -1,12 +1,18 @@
-import { beforeAll, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { app } from "../src/app.js";
+import { lambdaApp } from "../src/lambda.js";
+import {
+  createDevAdminKeys,
+  signDevAdminToken,
+} from "../src/lib/dev-admin-jwt.js";
 import { openApiConfig } from "../src/openapi.js";
+import { ADMIN_AUTH, adminToken } from "./admin-auth.js";
 
 const USER_ID = "01a19fe0-339a-77ad-8adf-2fd52c8110fa";
 const SHELTER_ID = "01a19fe0-339d-7651-b398-8ae97d2d07cb";
 
-beforeAll(() => {
-  process.env.ADMIN_TOKEN = "test-admin-token";
+afterEach(() => {
+  vi.unstubAllEnvs();
 });
 
 describe("OpenAPI", () => {
@@ -75,10 +81,7 @@ describe("共通のエラー形式", () => {
       `/api/v1/admin/shelters/${SHELTER_ID}/checkins`,
       {
         method: "POST",
-        headers: {
-          Authorization: "Bearer test-admin-token",
-          "Content-Type": "application/json",
-        },
+        headers: { ...ADMIN_AUTH, "Content-Type": "application/json" },
         body: JSON.stringify({ name: "山田花子" }),
       },
     );
@@ -117,48 +120,123 @@ describe("近くの避難所（GET /shelters/nearby）", () => {
   });
 });
 
-describe("利用者の認証（X-User-Id）", () => {
+describe("利用者の認証（端末トークン）", () => {
   it("ヘッダーがなければ UNAUTHORIZED", async () => {
     const res = await app.request("/api/v1/me/checkins");
     expect(res.status).toBe(401);
     expect(await res.json()).toMatchObject({ error: { code: "UNAUTHORIZED" } });
   });
 
-  it("UUIDでなければ UNAUTHORIZED", async () => {
+  it("Bearer の形でなければ UNAUTHORIZED", async () => {
     const res = await app.request("/api/v1/me/checkins", {
-      headers: { "X-User-Id": "not-a-uuid" },
+      headers: { Authorization: "Token abc" },
     });
     expect(res.status).toBe(401);
   });
 
-  // 登録済みかどうかの確認はDBを使うので tests/db/users.test.ts で確かめる
+  // トークンの持ち主の確認はDBを使うので tests/db/users.test.ts で確かめる
 });
 
-describe("管理者の認証（Bearer）", () => {
+describe("管理者の認証（JWT）", () => {
+  // 認証を通れば、DBを使う前に入力の検証で 400 になる
+  const postDisaster = (headers: Record<string, string>, env?: unknown) =>
+    app.request(
+      "/api/v1/admin/disasters",
+      {
+        method: "POST",
+        headers: { ...headers, "Content-Type": "application/json" },
+        body: JSON.stringify({ name: " " }),
+      },
+      env,
+    );
+  const bearer = (token: string) => ({ Authorization: `Bearer ${token}` });
+
   it("トークンがなければ UNAUTHORIZED", async () => {
     const res = await app.request("/api/v1/admin/disasters");
     expect(res.status).toBe(401);
   });
 
-  it("トークンが違えば UNAUTHORIZED", async () => {
-    const res = await app.request("/api/v1/admin/disasters", {
-      headers: { Authorization: "Bearer wrong" },
-    });
-    expect(res.status).toBe(401);
+  it("JWT でなければ UNAUTHORIZED", async () => {
+    expect((await postDisaster(bearer("wrong"))).status).toBe(401);
   });
 
-  it("正しいトークンなら認証を通過する", async () => {
-    const res = await app.request("/api/v1/admin/disasters", {
-      method: "POST",
-      headers: {
-        Authorization: "Bearer test-admin-token",
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({ name: " " }),
+  it("方式名が小文字（bearer）でも認証を通過する", async () => {
+    const res = await postDisaster({
+      Authorization: `bearer ${await adminToken()}`,
     });
+    expect(res.status).toBe(400);
+  });
+
+  it("正しいアクセストークンなら認証を通過する", async () => {
+    const res = await postDisaster(ADMIN_AUTH);
     expect(res.status).toBe(400);
     expect(await res.json()).toMatchObject({
       error: { code: "INVALID_REQUEST" },
+    });
+  });
+
+  it.each([
+    ["ID トークン", { tokenUse: "id" }],
+    ["発行元が違う", { issuer: "https://example.com/other" }],
+    ["クライアントが違う", { clientId: "other-client" }],
+    ["有効期限が切れている", { expiresIn: "-1m" }],
+    ["有効期限がない", { expiresIn: null }],
+  ])("%s なら UNAUTHORIZED", async (_, options) => {
+    expect((await postDisaster(bearer(await adminToken(options)))).status).toBe(
+      401,
+    );
+  });
+
+  it("別の鍵で署名されていれば UNAUTHORIZED", async () => {
+    const other = await createDevAdminKeys();
+    const token = await signDevAdminToken(other.privateJwk);
+    expect((await postDisaster(bearer(token))).status).toBe(401);
+  });
+
+  describe("本番（ADMIN_AUTH_MODE=apigw）", () => {
+    // API Gateway の JWT オーソライザーが検証したクレームが、Lambda のイベントに入る。
+    // Lambda のエントリポイント（src/lambda.ts）のアプリを通す
+    const lambdaEnv = (claims?: Record<string, string>) => ({
+      event: { requestContext: { authorizer: claims && { jwt: { claims } } } },
+    });
+    const postDisaster = (headers: Record<string, string>, env: unknown) =>
+      lambdaApp.request(
+        "/api/v1/admin/disasters",
+        {
+          method: "POST",
+          headers: { ...headers, "Content-Type": "application/json" },
+          body: JSON.stringify({ name: " " }),
+        },
+        env,
+      );
+
+    it("存在しないパスは 404（エラーの形も同じ）", async () => {
+      const res = await lambdaApp.request("/api/v1/nope", {}, lambdaEnv());
+      expect(res.status).toBe(404);
+      expect(await res.json()).toMatchObject({ error: { code: "NOT_FOUND" } });
+    });
+
+    it("API Gateway が検証したアクセストークンなら通過する", async () => {
+      vi.stubEnv("ADMIN_AUTH_MODE", "apigw");
+      const res = await postDisaster(
+        {},
+        lambdaEnv({ token_use: "access", sub: "s-1", username: "operator" }),
+      );
+      expect(res.status).toBe(400);
+    });
+
+    it("API Gateway の検証を通っていなければ UNAUTHORIZED（ヘッダーの JWT は見ない）", async () => {
+      vi.stubEnv("ADMIN_AUTH_MODE", "apigw");
+      expect((await postDisaster(ADMIN_AUTH, lambdaEnv())).status).toBe(401);
+    });
+
+    it("ID トークンなら UNAUTHORIZED", async () => {
+      vi.stubEnv("ADMIN_AUTH_MODE", "apigw");
+      const res = await postDisaster(
+        {},
+        lambdaEnv({ token_use: "id", sub: "s-1", username: "operator" }),
+      );
+      expect(res.status).toBe(401);
     });
   });
 });

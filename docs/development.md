@@ -41,7 +41,7 @@ docker compose up --build
 | `api` | APIサーバー（<http://localhost:3000>）。`migrate` が成功してから起動する |
 
 - `api` は `src/` をマウントしているので、ホストでファイルを変えると再起動する。
-- `api` は `.env` から `ADMIN_TOKEN` や `CORS_ORIGIN` を読む。`.env` がなくても起動はするが、管理者APIは使えない。`DATABASE_URL` と `PORT` はコンテナ用の値で上書きされる。
+- `api` は `.env` から管理者の JWT の設定（`ADMIN_JWKS` など。[管理者APIを呼ぶ](#管理者apiを呼ぶ)）や `CORS_ORIGIN` を読む。`.env` がなくても起動はするが、管理者APIは使えない。`DATABASE_URL` と `PORT` はコンテナ用の値で上書きされる。
 - `package.json` を変えたら、`docker compose up --build` でイメージを作り直す。
 - バックグラウンドで起動するなら `docker compose up -d --build --wait`。停止は `docker compose down`（データは残る）。
 - DB のデータごと消して作り直すときは、`docker compose down -v` のあとに `docker compose up --build` を実行する。
@@ -71,13 +71,14 @@ npm install
 cp .env.example .env
 ```
 
-`.env` の値はローカル用で、そのまま使える。
+`.env` の値はローカル用で、そのまま使える。管理者APIを使うときだけ、`ADMIN_JWKS` を足す（[管理者APIを呼ぶ](#管理者apiを呼ぶ)）。
 
 | 変数 | 内容 |
 | --- | --- |
 | `DATABASE_URL` | ローカルの PostgreSQL への接続文字列 |
 | `PORT` | APIサーバーのポート（既定 3000） |
-| `ADMIN_TOKEN` | 管理者APIの Bearer トークン |
+| `ADMIN_JWT_ISSUER` / `ADMIN_JWT_CLIENT_ID` | 管理者の JWT の発行元とクライアント。ローカルは `.env.example` の値のまま |
+| `ADMIN_JWKS` | 管理者の JWT を検証する公開鍵（JWKS の JSON）。`npm run admin:token` が表示する値を入れる（[管理者APIを呼ぶ](#管理者apiを呼ぶ)） |
 | `CORS_ORIGIN` | 許可する管理画面の Origin（カンマ区切り）。未設定なら全 Origin を許可 |
 
 #### 3. データベース
@@ -101,6 +102,22 @@ npm run db:seed      # 初期データを投入
 ```sh
 npm run dev   # http://localhost:3000 で起動し、ファイルの変更で再起動する
 ```
+
+### 管理者APIを呼ぶ
+
+管理者APIには、運営者の JWT が要る。staging と本番は Cognito でログインして受け取るが（[infrastructure.md](./infrastructure.md#管理者の認証cognito)）、ローカルでは手元の鍵で作る。
+
+```sh
+npm run admin:token
+```
+
+- 初回は鍵を作って `.dev/admin-key.json`（コミットしない）に保存し、`.env` に書く 3 行（`ADMIN_JWT_ISSUER`・`ADMIN_JWT_CLIENT_ID`・`ADMIN_JWKS`）を表示する。`.env` に書いてから API サーバーを起動し直す。
+- 毎回、12 時間有効のトークンを表示する。`Authorization: Bearer <トークン>` で送る。トークンだけが標準出力に出るので、`TOKEN=$(npm run -s admin:token)` で受け取れる。
+- 鍵を作り直したら（`.dev/` を消したら）、`.env` の `ADMIN_JWKS` も書き直す。
+
+### 利用者APIを呼ぶ
+
+利用者APIには、端末トークンが要る。`PUT /api/v1/users/<UUID>` で登録すると、201 のレスポンスの `deviceToken` に入っている（返すのはこのときだけ）。`Authorization: Bearer <deviceToken>` で送る。
 
 ## コードを変えたら
 
@@ -177,6 +194,8 @@ cp ../../../.env .env
 | `npm run test:db` | DBに実際につなぐテスト（テスト用DB `tomayaken_test` を使う） |
 | `npm run test:all` | 両方のテスト |
 | `npm run openapi` | OpenAPI を `docs/openapi.json` に書き出す |
+| `npm run admin:token` | ローカル開発用の管理者の JWT を作る（[管理者APIを呼ぶ](#管理者apiを呼ぶ)） |
+| `npm run smoke` | デプロイした環境の主な API を順に呼んで確かめる（[infrastructure.md](./infrastructure.md#デプロイと削除の手順)） |
 | `npm run worker:dev` | Cloudflare Workers のランタイムでローカルに起動（:8787、ローカルDBを使う） |
 | `npm run deploy:staging` | staging（Cloudflare Workers）にデプロイ。通常は `dev` への push で自動的に行われる（[infrastructure.md](./infrastructure.md#デプロイと運用)） |
 | `npm run db:up` / `db:down` | ローカルの PostgreSQL を起動 / 停止 |

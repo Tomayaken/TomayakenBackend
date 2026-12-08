@@ -9,14 +9,15 @@
 - サーバーの実装を待たずに開発できるよう、`docs/openapi.json` からモックサーバーを立てられる（例: `npx @stoplight/prism-cli mock docs/openapi.json`）。
 - エラーレスポンスは `{ "error": { "code", "message", "details" } }`。画面の文言は `message` ではなく `code` から決める（[エラーコード一覧](../api.md#エラー形式)）。
 
-## 2. 利用者の識別（疑似認証）
+## 2. 利用者の識別（端末トークン）
 
-1. 初回起動時に **UUID v7**（v4でも可）を生成し、端末に永続化する（`shared_preferences` / `flutter_secure_storage` など）。
-2. 名前入力画面を出し、`PUT /api/v1/users/:userId`（body: `{ "name" }`）で登録する。何度呼んでもよい（名前変更にも使う）。
-3. 以降、利用者APIにはすべて `X-User-Id: <userId>` ヘッダーを付ける。
-4. `401 UNAUTHORIZED` が返った場合（DBリセット等）は、保存済みのIDで `PUT /users/:userId` を再実行して復旧する。
+1. 初回起動時に **UUID v7**（v4でも可）を生成する。
+2. 名前入力画面を出し、`PUT /api/v1/users/:userId`（body: `{ "name" }`）で登録する。新規登録なら `201` で、レスポンスの `deviceToken` に端末トークンが入る。**トークンを返すのはこのときだけ**。
+3. 利用者IDと端末トークンを、端末の安全な保存場所（`flutter_secure_storage`。Keychain / Keystore）に保存する。`shared_preferences` には置かない。
+4. 以降、利用者APIにはすべて `Authorization: Bearer <deviceToken>` ヘッダーを付ける。名前や属性を変えるときの `PUT /users/:userId` にも付ける（`200` が返る）。
+5. `401 UNAUTHORIZED` が返った場合（DBの作り直し、トークンの消失など）は、保存しているIDとトークンを捨て、**新しいUUIDで** 1 からやり直す。同じIDでは登録し直せない（トークンなしの `PUT` も `401` になる）。
 
-> 発表では「現在は端末IDによる簡易識別。将来はマイナンバーカードで本人確認」と説明する想定。差し替え時もヘッダー部分が変わるだけになるよう、HTTPクライアントの共通処理（interceptor）でヘッダーを付けてほしい。
+> 発表では「現在は端末ごとのトークンによる識別。将来はマイナンバーカードで本人確認」と説明する想定。差し替え時もヘッダー部分が変わるだけになるよう、HTTPクライアントの共通処理（interceptor）でヘッダーを付けてほしい。方式の背景は [architecture.md](../architecture.md#7-認証方針)。
 
 ## 3. 世帯メンバー
 

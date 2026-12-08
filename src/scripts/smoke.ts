@@ -3,6 +3,9 @@
  *
  *   API_URL=https://…/api/v1 ADMIN_TOKEN=… npm run smoke
  *
+ * ADMIN_TOKEN は管理者のアクセストークン（JWT）。staging・本番は Cognito でログインして受け取り
+ * （docs/infrastructure.md「管理者の認証（Cognito）」）、ローカルは npm run admin:token で作る。
+ *
  * 本番のデータをなるべく汚さないようにしている。
  * - 物資は入庫したのと同じ数だけ出庫して、在庫を元に戻す
  * - 作った利用者はチェックアウトまで済ませる（利用者と世帯の行は残る。名前は「スモークテスト」で始まる）
@@ -20,7 +23,8 @@ if (!API_URL || !ADMIN_TOKEN) {
 type Options = {
   method?: string;
   body?: unknown;
-  userId?: string;
+  /** 利用者の端末トークン */
+  userToken?: string;
   admin?: boolean;
   expect?: number;
 };
@@ -32,11 +36,11 @@ const notImplemented: string[] = [];
 async function call<T = any>(
   label: string,
   path: string,
-  { method = "GET", body, userId, admin, expect = 200 }: Options = {},
+  { method = "GET", body, userToken, admin, expect = 200 }: Options = {},
 ): Promise<T> {
   const headers: Record<string, string> = {};
   if (body !== undefined) headers["content-type"] = "application/json";
-  if (userId) headers["X-User-Id"] = userId;
+  if (userToken) headers.Authorization = `Bearer ${userToken}`;
   if (admin) headers.Authorization = `Bearer ${ADMIN_TOKEN}`;
   const started = performance.now();
   const res = await fetch(`${API_URL}${path}`, {
@@ -92,18 +96,39 @@ check("物資が 1 件以上ある", Boolean(supply), supplies);
 
 // --- 利用者: 登録 → 世帯 → チェックイン → チェックアウト ---
 const userId = randomUUID();
-await call("未登録の利用者は 401", "/me/household", { userId, expect: 401 });
-await call("利用者の登録", `/users/${userId}`, {
+await call("端末トークンなしは 401", "/me/household", { expect: 401 });
+await call("登録されていないトークンは 401", "/me/household", {
+  userToken: "not-a-registered-token",
+  expect: 401,
+});
+const registered = await call("利用者の登録", `/users/${userId}`, {
   method: "PUT",
+  body: { name: "スモークテスト 本人" },
+  expect: 201,
+});
+const userToken: string | undefined = registered?.deviceToken;
+check("登録で端末トークンを受け取った", Boolean(userToken), registered);
+await call(
+  "トークンなしで登録済みの利用者を更新すると 401",
+  `/users/${userId}`,
+  {
+    method: "PUT",
+    body: { name: "乗っ取り" },
+    expect: 401,
+  },
+);
+await call("トークンを付けて名前を更新", `/users/${userId}`, {
+  method: "PUT",
+  userToken,
   body: { name: "スモークテスト 本人" },
 });
 const member = await call("世帯に家族を追加", "/me/household/members", {
   method: "POST",
-  userId,
+  userToken,
   body: { name: "スモークテスト 家族" },
   expect: 201,
 });
-const household = await call("自分の世帯", "/me/household", { userId });
+const household = await call("自分の世帯", "/me/household", { userToken });
 check("世帯は 2 人", household.members?.length === 2, household);
 
 const checkins = await call(
@@ -111,19 +136,27 @@ const checkins = await call(
   `/shelters/${shelter.id}/checkins`,
   {
     method: "POST",
-    userId,
+    userToken,
     body: { userIds: [userId, member.id] },
     expect: 201,
   },
 );
 if (checkins) {
-  await call("二重のチェックインは 409", `/shelters/${shelter.id}/checkins`, {
-    method: "POST",
-    userId,
-    expect: 409,
-  });
+  // 同じ避難所へのチェックインは、新しく作らず既存のものを返す（別の避難所なら 409）
+  const again = await call(
+    "同じ避難所にもう一度チェックイン",
+    `/shelters/${shelter.id}/checkins`,
+    { method: "POST", userToken, expect: 201 },
+  );
+  check(
+    "既存のチェックインが返る",
+    again?.items?.[0]?.id === checkins.items?.[0]?.id,
+    again,
+  );
 }
-const mine = await call("自分の世帯のチェックイン", "/me/checkins", { userId });
+const mine = await call("自分の世帯のチェックイン", "/me/checkins", {
+  userToken,
+});
 if (checkins && mine) {
   check(
     "2 人とも滞在中",
@@ -134,12 +167,16 @@ if (checkins && mine) {
 for (const c of checkins?.items ?? []) {
   await call("チェックアウト", `/checkins/${c.id}/checkout`, {
     method: "POST",
-    userId,
+    userToken,
   });
 }
 
 // --- 管理者 ---
 await call("管理者トークンなしは 401", "/admin/disasters", { expect: 401 });
+await call("利用者の端末トークンでは管理者APIは 401", "/admin/disasters", {
+  userToken,
+  expect: 401,
+});
 await call("災害の一覧", "/admin/disasters", { admin: true });
 const proxy = await call(
   "代理チェックイン",
