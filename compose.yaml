@@ -34,7 +34,7 @@ services:
   api:
     build: .
     command: ["npm", "run", "dev"]
-    # ADMIN_TOKEN・CORS_ORIGIN などは .env から読む。接続先とポートはコンテナ用に上書きする
+    # 管理者の JWT の設定（ADMIN_JWKS など）・CORS_ORIGIN は .env から読む。接続先とポートはコンテナ用に上書きする
     env_file:
       - path: .env
         required: false

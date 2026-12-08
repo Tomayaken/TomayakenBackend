@@ -59,12 +59,7 @@ Client ──→ Cloudflare Workers (src/worker.ts) ──→ Hyperdrive ──�
    ```
 
 3. 出力された ID を `wrangler.jsonc` の `hyperdrive[0].id` に書いてコミットする（ID は秘密情報ではない）。
-4. 管理者APIのトークンを設定する。
-
-   ```sh
-   npx wrangler secret put ADMIN_TOKEN
-   ```
-
+4. 管理者の JWT の検証の設定（`ADMIN_JWT_ISSUER`・`ADMIN_JWT_CLIENT_ID`・`ADMIN_JWKS_URL`）を、`wrangler.jsonc` の `vars` に書いてコミットする。値は AWS の `TomayakenAuth` スタックの出力で、どれも秘密情報ではない（[管理者の認証（Cognito）](#管理者の認証cognito)）。
 5. 手元からマイグレーションと seed を流す。
 
    ```sh
@@ -107,8 +102,8 @@ dev に push（PR のマージ）
              +----------+----------+
              |                     |
              v                     v
-        CloudFront             API Gateway
-             |                     |
+        CloudFront             API Gateway ──(/admin/* の JWT を検証)── Cognito
+             |                     |                                  (TomayakenAuth)
              v                     v
        S3 (管理画面)             Lambda (VPC内)
                                    |
@@ -133,7 +128,12 @@ dev に push（PR のマージ）
 
 ### 対象範囲
 
-1スタックとし、AWS の無料プラン（Free plan）で作れる範囲で組む。
+AWS の無料プラン（Free plan）で作れる範囲で組む。スタックは 2 つに分ける。
+
+| スタック | 中身 | 消すか |
+| --- | --- | --- |
+| `TomayakenBackend`（`infra/lib/stack.ts`） | 下の表のすべて | 使い終わるたびに消す |
+| `TomayakenAuth`（`infra/lib/auth-stack.ts`） | 運営者の Cognito のユーザープール | 消さずに置いておく。運営者のアカウントを残し、staging からも使うため。置いておくだけでは料金はかからない |
 
 | リソース | 構成 |
 | --- | --- |
@@ -142,7 +142,7 @@ dev に push（PR のマージ）
 | Security Group | Lambda → RDS の TCP/5432 のみ許可 |
 | Lambda（API） | `NodejsFunction`（`src/lambda.ts`）、VPC内に配置。IAM 認証で DB に入る |
 | Lambda（DB操作） | `NodejsFunction`（`src/migrate.ts`）。マイグレーションとseedを実行し、API 用の DB ユーザーを用意する。API Gatewayには公開しない |
-| API Gateway | HTTP API。スロットリングは毎秒 50 件（瞬間的には 100 件まで） |
+| API Gateway | HTTP API。スロットリングは毎秒 50 件（瞬間的には 100 件まで）。`/api/v1/admin/*` に JWT オーソライザー。CORS もここで返す |
 | S3 + CloudFront | 管理画面の配信 |
 
 無料プランで使えないもの・使わないもの:
@@ -150,27 +150,28 @@ dev に push（PR のマージ）
 - **Aurora**: 無料プランでは、エクスプレス設定（VPC の外に置き、IAM 認証だけで接続する作り方）でしか作れない。
 - **RDS Proxy**: 無料プランの対象外。接続数は、Lambda の同時実行数の上限で抑える（[DB接続](#db接続)）。
 - **Multi-AZ・自動バックアップ**: 無料プランでは使えない、または制限がある。使い終わったら消す前提なので、なくてよい。
-- **Cognito・WAF**: 対象外とし、[発展構想](./architecture.md#10-発展構想) で扱う。
+- **WAF**: 対象外とし、[発展構想](./architecture.md#10-発展構想) で扱う。
 
 無料プランのアカウントは、作ってから 6 か月たつか、クレジットを使い切ると閉じられる。発表の日に動かせればよいので、問題にならない。
 
 ### 運用
 
 ```text
-発表・テストの前:  cdk deploy → aws lambda invoke（DB操作Lambda: migrate + seed + DBユーザー）
-コードの変更:     cdk deploy（スキーマを変えたら DB操作Lambda も実行する）
-使い終わったら:   cdk destroy（DBのデータは破棄してよい前提）
+発表・テストの前:  cdk deploy --all → aws lambda invoke（DB操作Lambda: migrate + seed + DBユーザー）
+コードの変更:     cdk deploy TomayakenBackend（スキーマを変えたら DB操作Lambda も実行する）
+使い終わったら:   cdk destroy TomayakenBackend（DBのデータは破棄してよい前提。TomayakenAuth は残す）
 ```
 
 - 初回のみ `cdk bootstrap` が必要。
 - RDS は外部公開せず、NAT Gatewayもないため、開発PCから drizzle-kit で直接マイグレーションはできない。DB操作Lambdaは drizzle の `migrate()` で `src/db/migrations/` を適用する。CDK がバンドルの隣（`db/migrations/`）に SQL をコピーする。
 - NAT Gatewayがないため、Lambdaからインターネット（外部API）へは出られない。外部連携が必要になったら VPC Endpoint か NAT を追加する。
 - RDS を作るため、デプロイには10分前後かかる。発表の当日は余裕を持って作っておく。2回目以降の `cdk deploy`（Lambda のコードの更新など）は数分で終わる。
-- 作り直すたびに、API と管理画面の URL、`ADMIN_TOKEN` が変わる。利用者アプリと管理画面の接続先も合わせて変える。
+- 作り直すたびに、API と管理画面の URL が変わる。利用者アプリと管理画面の接続先も合わせて変える。運営者のアカウント（`TomayakenAuth`）は変わらない。
+- DB も作り直すので、利用者は登録し直しになる（端末トークンも新しくなる）。
 
 ### デプロイと削除の手順
 
-CDK のコードは `infra/`（スタックは `infra/lib/stack.ts`）にある。アプリ本体とは別のパッケージにしている。
+CDK のコードは `infra/`（スタックは `infra/lib/stack.ts` と `infra/lib/auth-stack.ts`）にある。アプリ本体とは別のパッケージにしている。
 
 **準備（初回のみ）**
 
@@ -190,21 +191,22 @@ CDK のコードは `infra/`（スタックは `infra/lib/stack.ts`）にある�
 
 **デプロイ（最初の1回と、コードを変えたとき）**
 
-`infra/` で実行する。
+`infra/` で実行する。`--all` で、`TomayakenAuth`（なければ作る）と `TomayakenBackend` の両方をデプロイする。
 
 ```sh
-npx cdk deploy
+npx cdk deploy --all
 ```
 
 終わると、次の値が出力される。
 
-| 出力 | 内容 |
-| --- | --- |
-| `ApiUrl` | API のベース URL（`https://…/api/v1`）。利用者アプリと管理画面の接続先 |
-| `MigrateFunctionName` | マイグレーションと seed を流す Lambda |
-| `AdminTokenSecretArn` | `ADMIN_TOKEN` を入れた Secret |
-| `AdminWebUrl` | 管理画面の URL（CloudFront） |
-| `AdminWebBucketName` / `AdminWebDistributionId` | 管理画面のビルド結果を置く S3 バケットと、CloudFront の ID |
+| スタック | 出力 | 内容 |
+| --- | --- | --- |
+| `TomayakenBackend` | `ApiUrl` | API のベース URL（`https://…/api/v1`）。利用者アプリと管理画面の接続先 |
+| | `MigrateFunctionName` | マイグレーションと seed を流す Lambda |
+| | `AdminWebUrl` | 管理画面の URL（CloudFront） |
+| | `AdminWebBucketName` / `AdminWebDistributionId` | 管理画面のビルド結果を置く S3 バケットと、CloudFront の ID |
+| `TomayakenAuth` | `UserPoolId` / `UserPoolClientId` | 運営者のユーザープールと、管理画面のクライアント |
+| | `Issuer` / `JwksUrl` | JWT の発行元と公開鍵の URL（staging の `wrangler.jsonc` に書く） |
 
 続けて、マイグレーションと seed を流す。seed は何度流しても同じ状態になる。seed を飛ばすときは `--payload '{"seed": false}'` にする。
 
@@ -223,14 +225,10 @@ curl <ApiUrl>/shelters
 
 主な API を一通り呼んで確かめるときは、スモークテストを流す（ルートで実行）。物資の在庫は元に戻し、active な災害は終了しない。作った利用者（名前が「スモークテスト」で始まる）は DB に残る。まだ実装していないエンドポイント（501）は飛ばす。
 
-```sh
-API_URL=<ApiUrl> ADMIN_TOKEN=<ADMIN_TOKEN> npm run smoke
-```
-管理画面から管理者 API を呼ぶためのトークンは、次で取り出す。
+`ADMIN_TOKEN` には、運営者でログインして受け取ったアクセストークンを入れる（[管理者の認証（Cognito）](#管理者の認証cognito)）。
 
 ```sh
-aws secretsmanager get-secret-value --secret-id <AdminTokenSecretArn> \
-  --query SecretString --output text
+API_URL=<ApiUrl> ADMIN_TOKEN=<アクセストークン> npm run smoke
 ```
 
 管理画面のビルド結果（`dist/`）は、S3 に置いてから CloudFront のキャッシュを消す。
@@ -251,10 +249,47 @@ npx cdk deploy -c extraCorsOrigins=http://localhost:5173
 RDS は動かしている間ずっとクレジットを使うので、発表やテストが終わったら消す。
 
 ```sh
-npx cdk destroy
+npx cdk destroy TomayakenBackend
 ```
 
-DB のデータ、S3 の管理画面、Secret はすべて消える（デモ環境なので残さない）。次にデプロイすると、DB は空から作り直され、API と管理画面の URL、`ADMIN_TOKEN` も新しい値になる。
+DB のデータ、S3 の管理画面、Secret はすべて消える（デモ環境なので残さない）。次にデプロイすると、DB は空から作り直され、API と管理画面の URL も新しい値になる。`TomayakenAuth`（運営者のアカウント）は残る。`--all` で消すと運営者のアカウントも消え、staging の管理者APIも使えなくなるので、付けない。
+
+### 管理者の認証（Cognito）
+
+```text
+運営者 ──ログイン──→ Cognito（TomayakenAuth）──アクセストークン（JWT）──→ 管理画面
+管理画面 ──Authorization: Bearer <JWT>──→ API Gateway（JWT オーソライザー）──→ Lambda
+```
+
+- 本番では、`/api/v1/admin/*` のルートに API Gateway の JWT オーソライザーを付け、Cognito のアクセストークンの署名・発行元・有効期限・クライアント（`client_id`）を検証する。通らなければ Lambda に届く前に 401 を返す。Lambda は外に出られず、Cognito の公開鍵（JWKS）を取りに行けないため、検証は API Gateway で行う。
+- Lambda のエントリポイント（`src/lambda.ts`）が、イベントから検証済みのクレームを取り出してアプリに渡す。`src/middleware/admin-auth.ts` は、`ADMIN_AUTH_MODE=apigw` のとき JWT を自分では検証せず、渡されたクレームを読む。クレームがなければ 401。ID トークンも同じクライアントの JWT なので API Gateway を通るが、`token_use` が `access` でなければ 401 にする。
+- staging（Workers）は、同じユーザープールの公開鍵（`ADMIN_JWKS_URL`）を取りに行って、`admin-auth.ts` で検証する。
+- CORS は API Gateway で返す（`corsPreflight`）。オーソライザーが止めた 401 にも CORS のヘッダーが付くので、管理画面は 401 を読んでログイン画面に戻せる。
+- アクセストークンの有効期限は 1 時間、リフレッシュトークンは 7 日。
+
+**運営者のアカウントを作る**
+
+自分では登録できないので、AWS CLI で作る。パスワードは 12 文字以上で、大文字・小文字・数字を含める。
+
+```sh
+aws cognito-idp admin-create-user --user-pool-id <UserPoolId> \
+  --username <ユーザー名> --message-action SUPPRESS
+aws cognito-idp admin-set-user-password --user-pool-id <UserPoolId> \
+  --username <ユーザー名> --password '<パスワード>' --permanent
+```
+
+パスワードを忘れたら、`admin-set-user-password` で設定し直す（メールは送らない設定）。消すときは `aws cognito-idp admin-delete-user`。
+
+**ログインしてトークンを受け取る（CLI）**
+
+管理画面を使わずに管理者APIを呼ぶとき（スモークテストなど）は、次でアクセストークンを受け取る。
+
+```sh
+aws cognito-idp initiate-auth --auth-flow USER_PASSWORD_AUTH \
+  --client-id <UserPoolClientId> \
+  --auth-parameters USERNAME=<ユーザー名>,PASSWORD='<パスワード>' \
+  --query AuthenticationResult.AccessToken --output text
+```
 
 **変更を確かめる（デプロイしない）**
 
@@ -307,13 +342,15 @@ RDS
 | `DB_POOL_MAX` | 接続プールのサイズ | 省略時は 10 | `1` |
 | `NODE_ENV` | 実行モード | `development` | `production` |
 | `CORS_ORIGIN` | 許可する管理画面のOrigin | Viteの開発サーバー | CloudFrontのドメイン |
-| `ADMIN_TOKEN` | 管理者APIのBearerトークン | 任意の固定値 | ランダムな長い値 |
+| `ADMIN_AUTH_MODE` | `apigw` なら、管理者の JWT は API Gateway が検証したものとして読む | （不要） | `apigw`（API の Lambda） |
+| `ADMIN_JWT_ISSUER` / `ADMIN_JWT_CLIENT_ID` | 管理者の JWT の発行元とクライアント | `npm run admin:token` の値 | （不要。staging は Cognito の値） |
+| `ADMIN_JWKS` / `ADMIN_JWKS_URL` | 管理者の JWT の公開鍵（JSON / URL） | `ADMIN_JWKS`（`npm run admin:token` の値） | （不要。staging は `ADMIN_JWKS_URL`） |
 | `PORT` | ローカルサーバーのポート | `3000` | （不要） |
 | `TEST_DATABASE_URL` | DBを使うテストの接続先（DB名は `_test` で終わること） | 省略時は `tomayaken_test` | （不要） |
 
 - デモでは本番の秘密情報もLambdaの環境変数で渡す。発展として、実行時に Secrets Manager から読むようにする。
-- 本番の `DATABASE_URL`（DB操作Lambda）と `ADMIN_TOKEN`（API の Lambda）は、CDK が生成した Secret（DB のマスターのパスワード、管理者トークン）から、デプロイ時に CloudFormation の動的参照で Lambda の環境変数へ埋め込む。Lambda は VPC の外（Secrets Manager）へ出られないため、実行時には読みに行かない。値はテンプレートには残らないが、Lambda のコンソールでは見える。
+- 本番の `DATABASE_URL`（DB操作Lambda）は、CDK が生成した Secret（DB のマスターのパスワード）から、デプロイ時に CloudFormation の動的参照で Lambda の環境変数へ埋め込む。Lambda は VPC の外（Secrets Manager）へ出られないため、実行時には読みに行かない。値はテンプレートには残らないが、Lambda のコンソールでは見える。
 - DB のパスワードは英数字だけにしている（URL に埋め込むため）。
 - `DATABASE_URL` に `sslmode=no-verify` を付け、SSL で接続する。通信は暗号化するが、VPC 内の通信なのでサーバー証明書の検証は省く。
-- 本番の `CORS_ORIGIN` は CloudFront のドメイン。`-c extraCorsOrigins=…` で Origin を足せる。
+- 本番の `CORS_ORIGIN` は CloudFront のドメイン。`-c extraCorsOrigins=…` で Origin を足せる。本番では API Gateway が CORS を返すので、同じ Origin を API Gateway にも設定している。
 - Flutterアプリはブラウザではないため、CORSの対象外。

@@ -2,7 +2,8 @@ import { expect, it } from "vitest";
 import { app } from "../../src/app.js";
 import { checkins } from "../../src/db/schema.js";
 import { SEED_IDS, seed } from "../../src/db/seed.js";
-import { createCheckin, createUser } from "./fixtures.js";
+import { ADMIN_AUTH } from "../admin-auth.js";
+import { asUser, createCheckin, createUser } from "./fixtures.js";
 import { testDb } from "./helpers.js";
 
 const db = testDb();
@@ -11,6 +12,14 @@ const members = `${household}/members`;
 const shelter = SEED_IDS.shelters.gymnasium;
 const entry = `/shelters/${shelter}/checkins`;
 const missing = "01a19fe0-0000-7000-8000-000000000000";
+
+/** API（PUT /users）で登録した利用者の端末トークン。createUser で作った利用者は asUser を使う */
+const deviceTokens = new Map<string, string>();
+
+function actorHeaders(actor: string) {
+  const token = deviceTokens.get(actor);
+  return token ? { Authorization: `Bearer ${token}` } : asUser(actor);
+}
 
 async function request(
   path: string,
@@ -22,10 +31,8 @@ async function request(
     method,
     headers: {
       "Content-Type": "application/json",
-      ...(actor ? { "X-User-Id": actor } : {}),
-      ...(path.startsWith("/admin/")
-        ? { Authorization: "Bearer attribute-test" }
-        : {}),
+      ...(actor ? actorHeaders(actor) : {}),
+      ...(path.startsWith("/admin/") ? ADMIN_AUTH : {}),
     },
     body: JSON.stringify(body),
   });
@@ -43,12 +50,14 @@ it("writes attributes, preserves omitted values, and keeps unauthenticated respo
     careNeeds: ["other"],
     careNeedsOther: "Private",
   });
-  expect(enrolled.status).toBe(200);
-  expect(await enrolled.json()).toMatchObject({
+  expect(enrolled.status).toBe(201);
+  const enrolledBody = await enrolled.json();
+  expect(enrolledBody).toMatchObject({
     gender: "unanswered",
     careNeeds: null,
     careNeedsOther: null,
   });
+  deviceTokens.set(missing, enrolledBody.deviceToken);
   const added = await request(members, "POST", missing, {
     name: "Family",
     birthYearMonth: "1950-01",
@@ -59,7 +68,7 @@ it("writes attributes, preserves omitted values, and keeps unauthenticated respo
     ageGroup: "elderly",
     careNeeds: [],
   });
-  const put = await request(`/users/${missing}`, "PUT", undefined, {
+  const put = await request(`/users/${missing}`, "PUT", missing, {
     name: "Updated",
     careNeedsOther: "Updated private",
   });
@@ -77,7 +86,7 @@ it("writes attributes, preserves omitted values, and keeps unauthenticated respo
     ],
   });
   const update = (attributes: object) =>
-    request(`/users/${missing}`, "PUT", undefined, {
+    request(`/users/${missing}`, "PUT", missing, {
       name: "Updated",
       ...attributes,
     });
@@ -115,7 +124,6 @@ it("writes attributes, preserves omitted values, and keeps unauthenticated respo
 });
 
 it("saves checkin attributes atomically and returns them only in allowed responses", async () => {
-  process.env.ADMIN_TOKEN = "attribute-test";
   await seed(db);
   const owner = await createUser(db);
   const member = await createUser(db, { householdId: owner.householdId });

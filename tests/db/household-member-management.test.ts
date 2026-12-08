@@ -3,7 +3,7 @@ import { expect, it, vi } from "vitest";
 import { app } from "../../src/app.js";
 import { checkins, users } from "../../src/db/schema.js";
 import { SEED_IDS, seed } from "../../src/db/seed.js";
-import { createCheckin, createUser } from "./fixtures.js";
+import { asUser, createCheckin, createUser } from "./fixtures.js";
 import { testDb } from "./helpers.js";
 
 const db = testDb();
@@ -19,7 +19,7 @@ async function request(
 ) {
   return app.request(`/api/v1${path}`, {
     method,
-    headers: { "X-User-Id": actor, "Content-Type": "application/json" },
+    headers: { ...asUser(actor), "Content-Type": "application/json" },
     body: JSON.stringify(body),
   });
 }

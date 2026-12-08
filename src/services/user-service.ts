@@ -1,20 +1,27 @@
 import { type Executor, getDb } from "../db/client.js";
 import { AppError } from "../errors/app-error.js";
+import {
+  deviceTokenMatches,
+  generateDeviceToken,
+  hashDeviceToken,
+} from "../lib/device-token.js";
 import { findActiveByUsers } from "../repositories/checkin-repository.js";
-import type { AuthUserRow, UserRow } from "../repositories/user-repository.js";
+import type { UserRow } from "../repositories/user-repository.js";
 import * as userRepository from "../repositories/user-repository.js";
 import { attributePatch, withAgeGroup } from "./member-attributes.js";
 
 export type User = UserRow;
 
 /**
- * アプリが生成したIDで利用者を登録する。すでにいれば名前だけを更新する（冪等）。
- * 新規のときは、その利用者だけの世帯も作る。
+ * アプリが生成したIDで利用者を登録する。新規のときは、その利用者だけの世帯を作り、
+ * 端末トークンを作って deviceToken で返す（返すのはこのときだけ）。
+ * すでにいれば、deviceToken（そのIDの端末トークン）で本人と確かめてから、名前と属性を更新する。
  */
 export async function putUser(
   id: string,
   name: string,
   attributes: Partial<userRepository.Attributes> = {},
+  deviceToken?: string,
 ) {
   const now = new Date();
   return getDb().transaction(async (tx) => {
@@ -27,44 +34,61 @@ export async function putUser(
       );
       return withAgeGroup(row, now);
     };
-    // 2回目以降（名前の更新）がほとんどなので、まず更新を試す
-    const updated = await userRepository.updateAppUserName(tx, id, name);
-    if (updated) return save();
 
-    // 新規。同じIDで同時に登録された場合に備えて upsert にし、
-    // 先を越されていた（世帯が違う）ときは、使わなかった世帯を消す
-    const newHouseholdId = await userRepository.insertHousehold(tx);
-    const user = await userRepository.upsertAppUser(tx, {
+    const current = await userRepository.findDeviceTokenHash(tx, id);
+    if (current) {
+      if (!current.hasDevice) {
+        // 端末を持たない家族のID。アプリの利用者として登録・改名させない
+        throw new AppError(
+          "FORBIDDEN",
+          "This ID belongs to a household member without a device.",
+        );
+      }
+      if (
+        !deviceToken ||
+        !current.deviceTokenHash ||
+        !deviceTokenMatches(deviceToken, current.deviceTokenHash)
+      ) {
+        throw new AppError(
+          "UNAUTHORIZED",
+          "This user is already registered. Send the device token returned at registration.",
+        );
+      }
+      await userRepository.updateAppUserName(tx, id, name);
+      return { user: await save() };
+    }
+
+    const householdId = await userRepository.insertHousehold(tx);
+    const newToken = generateDeviceToken();
+    const user = await userRepository.insertAppUser(tx, {
       id,
       name,
-      householdId: newHouseholdId,
+      householdId,
+      deviceTokenHash: hashDeviceToken(newToken),
     });
     if (!user) {
-      // 端末を持たない家族のID。アプリの利用者として登録・改名させない
+      // 同じIDで同時に登録され、先を越された。先に登録した側だけが端末トークンを持つ
       // （投げるとトランザクションごと取り消され、作った世帯も残らない）
       throw new AppError(
-        "FORBIDDEN",
-        "This ID belongs to a household member without a device.",
+        "UNAUTHORIZED",
+        "This user is already registered. Send the device token returned at registration.",
       );
     }
-    if (user.householdId !== newHouseholdId) {
-      await userRepository.deleteHousehold(tx, newHouseholdId);
-    }
-    return save();
+    return { user: await save(), deviceToken: newToken };
   });
 }
 
 /**
- * X-User-Id として使える利用者（アプリから登録した、端末を持つ本人）を返す。
- * いない、または端末を持たない家族なら undefined（認証で使う）
+ * 端末トークンの持ち主（アプリから登録した、端末を持つ本人）を返す。
+ * 該当する利用者がいなければ undefined（認証で使う）
  */
-export async function findAppUser(id: string): Promise<User | undefined> {
-  const row: AuthUserRow | undefined = await userRepository.findById(
+export async function findAppUserByDeviceToken(
+  deviceToken: string,
+): Promise<User | undefined> {
+  return userRepository.findAppUserByDeviceTokenHash(
     getDb(),
-    id,
+    hashDeviceToken(deviceToken),
   );
-  if (!row?.hasDevice) return undefined;
-  return { id: row.id, name: row.name, householdId: row.householdId };
 }
 
 /** user は userAuth が読んだ、リクエストした利用者 */

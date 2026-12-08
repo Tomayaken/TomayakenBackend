@@ -31,10 +31,14 @@
 | 区分 | ヘッダー | 失敗時 |
 | --- | --- | --- |
 | 公開 | なし | — |
-| 利用者 | `X-User-Id: <userId>` | ヘッダーなし・存在しないユーザー・端末を持たない家族のID → `401 UNAUTHORIZED` |
-| 管理者 | `Authorization: Bearer <ADMIN_TOKEN>` | トークン不一致 → `401 UNAUTHORIZED` |
+| 利用者 | `Authorization: Bearer <端末トークン>` | ヘッダーなし・どの利用者のものでもないトークン → `401 UNAUTHORIZED` |
+| 管理者 | `Authorization: Bearer <Cognito のアクセストークン>` | ヘッダーなし・署名や発行元が違う・期限切れ・ID トークン → `401 UNAUTHORIZED` |
 
-管理者APIはすべて `/api/v1/admin/` 配下に置き、middlewareをパス単位で適用する。
+- 端末トークンは、利用者の登録（`PUT /users/:userId`）のレスポンス（201）で1回だけ返す。アプリは端末の安全な保存場所に保存する。
+- 管理者のトークンは、運営者が Cognito でログインして受け取る。ローカル開発では `npm run admin:token` で作る（[development.md](./development.md#管理者apiを呼ぶ)）。
+- 方式の背景は [architecture.md](./architecture.md#7-認証方針)。
+
+管理者APIはすべて `/api/v1/admin/` 配下に置き、middlewareをパス単位で適用する。本番では、API Gateway の JWT オーソライザーも同じパスに付ける。
 
 ## エンドポイント一覧
 
@@ -52,11 +56,11 @@
 | GET | `/openapi.json` | API仕様（OpenAPI 3.0） | 開発用 |
 | GET | `/docs` | APIドキュメント（Swagger UI） | 開発用 |
 
-### 利用者（`X-User-Id`）
+### 利用者（端末トークン）
 
 | Method | Path | 概要 | 利用 |
 | --- | --- | --- | --- |
-| PUT | `/users/:userId` | 利用者登録・名前と属性の更新（※`X-User-Id`不要） | App |
+| PUT | `/users/:userId` | 利用者登録（端末トークン不要。201 で端末トークンを返す）・名前と属性の更新（端末トークンが必要） | App |
 | GET | `/me/household` | 自分の世帯とメンバー | App |
 | POST | `/me/household/members` | 端末を持たない家族を世帯に追加 | App |
 | PATCH | `/me/household/members/:userId` | 世帯メンバーの名前・属性を編集 | App |
@@ -349,7 +353,7 @@ Request:
 }
 ```
 
-- `userIds` は任意。省略時は自分（`X-User-Id`）のみ。その場合もボディは `{}` を送る。
+- `userIds` は任意。省略時は自分（端末トークンの持ち主）のみ。その場合もボディは `{}` を送る。
 - 指定できるのは自分と同じ世帯のメンバーのみ。
 - 全員分を1トランザクションで処理する。
   - 同じ避難所に滞在中のユーザーは既存のチェックインを返す（冪等）。
@@ -627,8 +631,8 @@ const CheckInRequest = z.object({
 
 ## 認証の発展
 
-- 利用者: `user-auth.ts` を、マイナンバーカード（JPKI）による本人確認やCognitoのJWT検証に差し替える。Serviceは「リクエスト者のuserId」だけを受け取るため影響しない。
-- 管理者: `admin-auth.ts` をCognitoに差し替え、Roleを導入する。
+- 利用者: `user-auth.ts` を、マイナンバーカード（JPKI）による本人確認に差し替える。Serviceは「リクエスト者のuserId」だけを受け取るため影響しない。
+- 管理者: Cognito のグループで Role を導入し、`admin-auth.ts` でトークンのグループ（`cognito:groups`）を見る。
 
 | Role | 権限 |
 | --- | --- |

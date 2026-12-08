@@ -23,7 +23,7 @@ export const CheckinRequest = z
   .object({
     userIds: z.array(Uuid).min(1).optional().openapi({
       description:
-        "チェックインする利用者。自分と同じ世帯のメンバーのみ指定できる。省略時は自分（X-User-Id）のみ",
+        "チェックインする利用者。自分と同じ世帯のメンバーのみ指定できる。省略時は自分（端末トークンの持ち主）のみ",
     }),
     attributes: z
       .array(

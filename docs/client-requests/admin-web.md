@@ -11,16 +11,19 @@
 - 本番のOriginはバックエンドの `CORS_ORIGIN` に登録する必要があるため、CloudFrontのドメインが決まったら共有してほしい。
 - エラーレスポンスは `{ "error": { "code", "message", "details" } }`。画面の文言は `code` から決める（[エラーコード一覧](../api.md#エラー形式)）。
 
-## 2. 管理者認証（簡易）
+## 2. 管理者認証（Cognito）
 
-- `/api/v1/admin/*` には `Authorization: Bearer <ADMIN_TOKEN>` が必要。
-- ログイン画面でトークンを入力させ、`localStorage` 等に保持して全管理者APIに付与する。
-- `401 UNAUTHORIZED` が返ったらトークン入力画面に戻す。
-- 将来 Cognito に移行する予定なので、トークンの付与はAPIクライアントの共通処理にまとめてほしい。
+- `/api/v1/admin/*` には `Authorization: Bearer <アクセストークン>` が必要。運営者は Cognito のユーザープールのアカウントでログインする（アカウントはメンテナーが作る。自分では登録できない）。
+- ログイン画面でユーザー名とパスワードを入力させ、Cognito でログインする（例: `amazon-cognito-identity-js` や AWS Amplify の Auth。SRP 認証を使う）。ユーザープール ID とクライアント ID は環境変数で渡す（値は [infrastructure.md](../infrastructure.md#管理者の認証cognito) の `TomayakenAuth` の出力）。
+- 送るのは **アクセストークン**。ID トークンでは `401` になる。
+- アクセストークンの有効期限は 1 時間。リフレッシュトークン（7 日）で取り直す。
+- `401 UNAUTHORIZED` が返ったらログイン画面に戻す。本番では API Gateway が返す 401 にも CORS のヘッダーが付くので、ブラウザから読める。
+- トークンの付与はAPIクライアントの共通処理にまとめてほしい。
+- ローカルのバックエンドにつなぐときは、`npm run admin:token`（バックエンドのリポジトリ）で作ったトークンを使える（[development.md](../development.md#管理者apiを呼ぶ)）。
 
 ## 3. 運営者名
 
-- 運営者名を入力する欄を用意し、`localStorage` に保持する（トークン入力と同じ画面でよい）。
+- 運営者名を入力する欄を用意し、`localStorage` に保持する（ログインと同じ画面でよい）。
 - 物資の入庫・配布時に `operatorName` として送る（任意項目）。
 
 ## 4. 災害の管理

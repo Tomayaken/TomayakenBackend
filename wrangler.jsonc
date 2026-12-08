@@ -8,9 +8,13 @@
   "compatibility_flags": ["nodejs_compat"],
   "observability": { "enabled": true },
   "vars": {
-    "NODE_ENV": "production"
+    "NODE_ENV": "production",
+    // 管理者の JWT を、Cognito の公開鍵で検証する（src/middleware/admin-auth.ts）。
+    // 値は AWS の TomayakenAuth スタックの出力（npx cdk deploy TomayakenAuth）。どれも秘密ではない
+    "ADMIN_JWT_ISSUER": "https://cognito-idp.ap-northeast-1.amazonaws.com/ap-northeast-1_GXRq3Xuth",
+    "ADMIN_JWT_CLIENT_ID": "1vpf1c5429f5fhk46913pfgmqg",
+    "ADMIN_JWKS_URL": "https://cognito-idp.ap-northeast-1.amazonaws.com/ap-northeast-1_GXRq3Xuth/.well-known/jwks.json"
   },
-  // ADMIN_TOKEN は `npx wrangler secret put ADMIN_TOKEN` で設定する
   "hyperdrive": [
     {
       "binding": "HYPERDRIVE",

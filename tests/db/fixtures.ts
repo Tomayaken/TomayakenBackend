@@ -1,6 +1,7 @@
 import { v7 as uuidv7 } from "uuid";
 import type { Db } from "../../src/db/client.js";
 import { checkins, disasters, households, users } from "../../src/db/schema.js";
+import { hashDeviceToken } from "../../src/lib/device-token.js";
 
 /**
  * テストデータを作る関数。必要な列だけ指定し、残りは既定値で埋める。
@@ -33,12 +34,32 @@ export async function createUser(
     values.householdId ??
     (await db.insert(households).values({ id: uuidv7() }).returning())[0]?.id;
   if (!householdId) throw new Error("failed to create household");
+  const id = values.id ?? uuidv7();
+  const hasDevice = values.hasDevice ?? true;
   const [row] = await db
     .insert(users)
-    .values({ name: "テスト利用者", hasDevice: true, ...values, householdId })
+    .values({
+      name: "テスト利用者",
+      // 端末を持つ本人には、asUser(id) で使える端末トークンを持たせる
+      deviceTokenHash: hasDevice ? hashDeviceToken(testDeviceToken(id)) : null,
+      ...values,
+      id,
+      hasDevice,
+      householdId,
+    })
     .returning();
   if (!row) throw new Error("failed to create user");
   return row;
+}
+
+/** createUser で作った利用者の端末トークン（テストでは利用者IDから決める） */
+export function testDeviceToken(userId: string) {
+  return `test-device-token-${userId}`;
+}
+
+/** 利用者 userId として利用者APIを呼ぶときのヘッダー */
+export function asUser(userId: string) {
+  return { Authorization: `Bearer ${testDeviceToken(userId)}` };
 }
 
 export async function createCheckin(

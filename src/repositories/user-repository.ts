@@ -94,10 +94,6 @@ export async function lockHousehold(db: Executor, id: string) {
     .for("no key update");
 }
 
-export async function deleteHousehold(db: Executor, id: string) {
-  await db.delete(households).where(eq(households.id, id));
-}
-
 /** 端末を持たない家族を作る。id はサーバーが生成する */
 export async function insertMember(
   db: Executor,
@@ -129,22 +125,54 @@ export async function updateAppUserName(
 }
 
 /**
- * アプリから登録した利用者を作る。同じ id のアプリ利用者がすでにいれば名前だけを更新する
- * （世帯は変えない）。同じ id で同時に呼ばれても、主キーの一意制約で1行にまとまる。
- * 同じ id が端末を持たない家族のものなら、何も変えずに undefined を返す。
+ * アプリから登録した利用者を作る。同じ id の利用者がすでにいれば（同時に登録された場合も）、
+ * 何も変えずに undefined を返す。
  */
-export async function upsertAppUser(
+export async function insertAppUser(
   db: Executor,
-  values: { id: string; name: string; householdId: string },
+  values: {
+    id: string;
+    name: string;
+    householdId: string;
+    deviceTokenHash: string;
+  },
 ): Promise<UserRow | undefined> {
   const [row] = await db
     .insert(users)
     .values({ ...values, hasDevice: true })
-    .onConflictDoUpdate({
-      target: users.id,
-      set: { name: values.name, updatedAt: sql`now()` },
-      setWhere: eq(users.hasDevice, true),
-    })
+    .onConflictDoNothing({ target: users.id })
     .returning(userColumns);
+  return row;
+}
+
+/** 端末トークンのハッシュから、アプリから登録した利用者を探す（認証で使う） */
+export async function findAppUserByDeviceTokenHash(
+  db: Executor,
+  deviceTokenHash: string,
+): Promise<UserRow | undefined> {
+  const [row] = await db
+    .select(userColumns)
+    .from(users)
+    .where(
+      and(
+        eq(users.deviceTokenHash, deviceTokenHash),
+        eq(users.hasDevice, true),
+      ),
+    );
+  return row;
+}
+
+/** 利用者の端末トークンのハッシュを読む（名前の更新のときに本人かを確かめる） */
+export async function findDeviceTokenHash(
+  db: Executor,
+  id: string,
+): Promise<{ hasDevice: boolean; deviceTokenHash: string | null } | undefined> {
+  const [row] = await db
+    .select({
+      hasDevice: users.hasDevice,
+      deviceTokenHash: users.deviceTokenHash,
+    })
+    .from(users)
+    .where(eq(users.id, id));
   return row;
 }

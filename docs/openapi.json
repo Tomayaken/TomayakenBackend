@@ -3,7 +3,7 @@
   "info": {
     "title": "避難所DX API",
     "version": "0.1.0",
-    "description": "避難所DX バックエンドのAPI仕様。設計の背景は docs/api.md を参照。\n\n- 利用者API: `X-User-Id` ヘッダーに、アプリが生成した利用者ID（UUID）を付ける。\n- 管理者API（/api/v1/admin/*）: `Authorization: Bearer <ADMIN_TOKEN>` を付ける。\n- エラーは `{ error: { code, message, details? } }`。画面の文言は code から決める。\n- まだ実装していないエンドポイントは 501 NOT_IMPLEMENTED を返す。"
+    "description": "避難所DX バックエンドのAPI仕様。設計の背景は docs/api.md を参照。\n\n- 利用者API: 登録（PUT /users/{userId}）のときに受け取った端末トークンを `Authorization: Bearer <deviceToken>` で付ける。\n- 管理者API（/api/v1/admin/*）: 運営者が Cognito でログインして受け取ったアクセストークン（JWT）を `Authorization: Bearer <token>` で付ける。ID トークンは使えない。\n- エラーは `{ error: { code, message, details? } }`。画面の文言は code から決める。\n- まだ実装していないエンドポイントは 501 NOT_IMPLEMENTED を返す。"
   },
   "servers": [
     {
@@ -13,16 +13,16 @@
   ],
   "components": {
     "securitySchemes": {
-      "UserId": {
-        "type": "apiKey",
-        "in": "header",
-        "name": "X-User-Id",
-        "description": "アプリが生成した利用者ID（UUID）。現段階は自己申告"
+      "UserToken": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "利用者の端末トークン。PUT /users/{userId} で登録したときに1回だけ返す"
       },
       "AdminToken": {
         "type": "http",
         "scheme": "bearer",
-        "description": "全運営者で共有する管理者トークン（ADMIN_TOKEN）"
+        "bearerFormat": "JWT",
+        "description": "運営者の Cognito のアクセストークン（JWT）。ローカル開発では npm run admin:token で作る"
       }
     },
     "schemas": {
@@ -421,6 +421,26 @@
           "ageGroup"
         ]
       },
+      "RegisteredUser": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/User"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "deviceToken": {
+                "type": "string",
+                "description": "端末トークン。利用者APIを呼ぶときに `Authorization: Bearer <deviceToken>` で送る。\n返すのは登録したときの1回だけで、サーバーには残らない（ハッシュだけを持つ）。\nなくすと同じIDでは利用者APIを使えなくなるので、端末の安全な保存場所（Keychain / Keystore）に保存する。",
+                "example": "q3Jv8XlZ0n6m1c3o0wQe8yGxVJ8m0T1vW2s5p7r9k4A"
+              }
+            },
+            "required": [
+              "deviceToken"
+            ]
+          }
+        ]
+      },
       "PutUserRequest": {
         "allOf": [
           {
@@ -803,7 +823,7 @@
               "example": "01a19fe0-339a-77ad-8adf-2fd52c8110fa"
             },
             "minItems": 1,
-            "description": "チェックインする利用者。自分と同じ世帯のメンバーのみ指定できる。省略時は自分（X-User-Id）のみ"
+            "description": "チェックインする利用者。自分と同じ世帯のメンバーのみ指定できる。省略時は自分（端末トークンの持ち主）のみ"
           },
           "attributes": {
             "type": "array",
@@ -1460,9 +1480,14 @@
         "tags": [
           "User"
         ],
-        "security": [],
+        "security": [
+          {},
+          {
+            "UserToken": []
+          }
+        ],
         "summary": "利用者登録・名前と属性の更新",
-        "description": "アプリが初回起動時に生成したUUIDで利用者を登録する。冪等で、既存なら名前と属性を更新する。新規作成時はその利用者だけの世帯を同時に作る。X-User-Id は不要。\n- 属性は任意。省略した項目は変えず、null を送るとその項目を消す。\n- 端末を持たない家族（POST /me/household/members で追加した人）のIDは 403 FORBIDDEN。\n- この認証不要のAPIでは careNeeds と careNeedsOther は null を返す。保存値は世帯APIで取得する。",
+        "description": "アプリが初回起動時に生成したUUIDで利用者を登録する。新規作成時はその利用者だけの世帯を同時に作り、201 で端末トークン（deviceToken）を返す。\n- 端末トークンを返すのは、この登録のときだけ。以後の利用者APIは `Authorization: Bearer <deviceToken>` で呼ぶ。\n- 登録済みのIDなら、そのIDの端末トークンを付けたときだけ名前と属性を更新して 200 を返す。付けていない・違うときは 401 UNAUTHORIZED。\n- 登録のレスポンスを受け取れなかったなど、端末トークンを持たずに 401 になったら、新しいUUIDで登録し直す。\n- 属性は任意。省略した項目は変えず、null を送るとその項目を消す。\n- 端末を持たない家族（POST /me/household/members で追加した人）のIDは 403 FORBIDDEN。\n- このAPIでは careNeeds と careNeedsOther は null を返す。保存値は世帯APIで取得する。",
         "parameters": [
           {
             "schema": {
@@ -1487,7 +1512,7 @@
         },
         "responses": {
           "200": {
-            "description": "登録・更新後の利用者",
+            "description": "更新後の利用者",
             "content": {
               "application/json": {
                 "schema": {
@@ -1496,8 +1521,28 @@
               }
             }
           },
+          "201": {
+            "description": "登録した利用者と端末トークン",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegisteredUser"
+                }
+              }
+            }
+          },
           "400": {
             "description": "INVALID_REQUEST",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHORIZED",
             "content": {
               "application/json": {
                 "schema": {
@@ -1539,7 +1584,7 @@
         "description": "メンバーは登録順。",
         "security": [
           {
-            "UserId": []
+            "UserToken": []
           }
         ],
         "responses": {
@@ -1586,7 +1631,7 @@
         "description": "IDはサーバーが生成する。アプリを入れたときに、スマホを持たない家族の分も属性と一緒に登録しておく想定。\n- 属性は任意。",
         "security": [
           {
-            "UserId": []
+            "UserToken": []
           }
         ],
         "requestBody": {
@@ -1653,7 +1698,7 @@
         "description": "自分を含む、同じ世帯のメンバーの名前と属性を編集する。端末を持つメンバーも編集できる。\n- 省略した項目は変えず、null を送るとその項目を消す（name は消せない）。\n- 別の世帯の利用者は 403 FORBIDDEN。",
         "security": [
           {
-            "UserId": []
+            "UserToken": []
           }
         ],
         "parameters": [
@@ -1750,7 +1795,7 @@
         "description": "外せるのは、POST /me/household/members で追加した端末を持たない家族（hasDevice が false）だけ。\n- 端末を持つメンバーや自分、別の世帯の利用者は 403 FORBIDDEN。\n- 避難所に滞在中（チェックアウトしていない）なら 409 MEMBER_CHECKED_IN。先にチェックアウトする。\n- 過去のチェックインの記録は残す。",
         "security": [
           {
-            "UserId": []
+            "UserToken": []
           }
         ],
         "parameters": [
@@ -1849,7 +1894,7 @@
         "description": "チェックインしていないメンバーは checkin: null。",
         "security": [
           {
-            "UserId": []
+            "UserToken": []
           }
         ],
         "responses": {
@@ -1896,7 +1941,7 @@
         "description": "全員分を1トランザクションで処理する。\n- 同じ避難所に滞在中のユーザーは既存のチェックインを返す（冪等）。\n- 別の避難所に滞在中のユーザーが1人でもいれば、全体を取り消して ALREADY_CHECKED_IN を返す。details.conflicts に対象ユーザーと滞在先（CheckinConflict の配列）が入る。\n- チェックインはactiveな災害に自動で紐づく。\n- attributes でチェックイン対象者の属性を同じトランザクション内で保存する。",
         "security": [
           {
-            "UserId": []
+            "UserToken": []
           }
         ],
         "parameters": [
@@ -2004,7 +2049,7 @@
         "summary": "チェックアウト（世帯メンバー分も可）",
         "security": [
           {
-            "UserId": []
+            "UserToken": []
           }
         ],
         "parameters": [
