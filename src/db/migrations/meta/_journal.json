@@ -43,6 +43,13 @@
       "when": 1797315153812,
       "tag": "0005_checkins_registered_by",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1797316759145,
+      "tag": "0006_arrival_forecast",
+      "breakpoints": true
     }
   ]
 }

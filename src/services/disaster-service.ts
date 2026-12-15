@@ -1,6 +1,7 @@
 import { getDb } from "../db/client.js";
 import { AppError } from "../errors/app-error.js";
 import * as disasterRepository from "../repositories/disaster-repository.js";
+import * as locationRepository from "../repositories/location-repository.js";
 
 function toDisaster(row: disasterRepository.DisasterRow) {
   return {
@@ -38,6 +39,8 @@ export async function closeDisaster(disasterId: string) {
     if (!row.endedAt) throw new Error("Closed disaster has no end time");
 
     await disasterRepository.checkOutDisasterCheckins(tx, row.id, row.endedAt);
+    // 到着予測に使う位置の履歴は、災害が終わったらすべて消す
+    await locationRepository.deleteAll(tx);
     return toDisaster(row);
   });
 }

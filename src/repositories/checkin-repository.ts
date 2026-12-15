@@ -1,6 +1,21 @@
-import { and, asc, eq, inArray, isNull, type SQL } from "drizzle-orm";
+import {
+  and,
+  asc,
+  count,
+  eq,
+  inArray,
+  isNull,
+  type SQL,
+  sql,
+} from "drizzle-orm";
 import type { Executor } from "../db/client.js";
-import { checkins, disasters, shelters, users } from "../db/schema.js";
+import {
+  type CHECKIN_REGISTERED_BY,
+  checkins,
+  disasters,
+  shelters,
+  users,
+} from "../db/schema.js";
 import { type Attributes, attributeColumns } from "./user-repository.js";
 
 const checkinFields = {
@@ -85,7 +100,9 @@ export function findActiveByUsers(
 /** 利用者アプリからのチェックイン。滞在中のチェックインがすでにあれば作らずに undefined */
 export async function insertIfAbsent(
   db: Executor,
-  values: Pick<CheckinRow, "userId" | "shelterId" | "disasterId">,
+  values: Pick<CheckinRow, "userId" | "shelterId" | "disasterId"> & {
+    wasForecasted?: boolean;
+  },
 ) {
   const [row] = await db
     .insert(checkins)
@@ -126,6 +143,50 @@ export async function findById(
     .from(checkins)
     .where(eq(checkins.id, id));
   return row;
+}
+
+/**
+ * 災害の累計チェックイン人数（チェックアウト済みを含む）と、
+ * そのうち到着予測に入っていた人数を避難所ごとに返す（カバー率の算出に使う）
+ */
+export async function tallyByShelter(
+  db: Executor,
+  disasterId: string,
+): Promise<{ shelterId: string; total: number; forecasted: number }[]> {
+  return db
+    .select({
+      shelterId: checkins.shelterId,
+      total: count(),
+      forecasted: count(sql`case when ${checkins.wasForecasted} then 1 end`),
+    })
+    .from(checkins)
+    .where(eq(checkins.disasterId, disasterId))
+    .groupBy(checkins.shelterId);
+}
+
+export type StayerRow = {
+  shelterId: string;
+  registeredBy: (typeof CHECKIN_REGISTERED_BY)[number];
+} & Pick<Attributes, "gender" | "birthYearMonth" | "careNeeds">;
+
+/** 災害で滞在中（チェックアウトしていない）の人を属性付きで返す */
+export async function findStayersInDisaster(
+  db: Executor,
+  disasterId: string,
+): Promise<StayerRow[]> {
+  return db
+    .select({
+      shelterId: checkins.shelterId,
+      registeredBy: checkins.registeredBy,
+      gender: users.gender,
+      birthYearMonth: users.birthYearMonth,
+      careNeeds: users.careNeeds,
+    })
+    .from(checkins)
+    .innerJoin(users, eq(users.id, checkins.userId))
+    .where(
+      and(eq(checkins.disasterId, disasterId), isNull(checkins.checkedOutAt)),
+    );
 }
 
 /**

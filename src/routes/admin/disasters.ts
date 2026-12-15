@@ -47,7 +47,8 @@ const closeDisaster = createRoute({
   path: "/admin/disasters/{disasterId}/close",
   tags: ["Admin"],
   summary: "災害を終了",
-  description: "滞在中のチェックインをすべてチェックアウトする。",
+  description:
+    "滞在中のチェックインをすべてチェックアウトし、到着予測に使う位置の履歴をすべて削除する。",
   security: adminSecurity,
   request: { params: DisasterIdParam },
   responses: {

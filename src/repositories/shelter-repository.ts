@@ -45,6 +45,20 @@ export async function findAll(db: Executor): Promise<ShelterRow[]> {
   );
 }
 
+/** 全避難所の位置だけを返す（現在人数の集計をしない） */
+export async function findAllLocations(
+  db: Executor,
+): Promise<{ id: string; latitude: number; longitude: number }[]> {
+  return db
+    .select({
+      id: shelters.id,
+      latitude: shelters.latitude,
+      longitude: shelters.longitude,
+    })
+    .from(shelters)
+    .orderBy(asc(shelters.createdAt), asc(shelters.id));
+}
+
 /** 避難所があるかだけを調べる（現在人数の集計をしない） */
 export async function existsById(db: Executor, id: string): Promise<boolean> {
   const rows = await db

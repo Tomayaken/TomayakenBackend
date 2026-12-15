@@ -24,7 +24,7 @@ describe("OpenAPI", () => {
     const ops = Object.values(doc.paths ?? {}).flatMap((path) =>
       Object.values(path as Record<string, { operationId?: string }>),
     );
-    expect(ops).toHaveLength(23);
+    expect(ops).toHaveLength(26);
     expect(ops.every((op) => op.operationId)).toBe(true);
   });
 
@@ -326,6 +326,44 @@ describe("管理者の認証（JWT）", () => {
       expect(res.status).toBe(401);
     });
   });
+});
+
+describe("到着予測（Forecast）", () => {
+  it("位置の送信は端末トークンがなければ UNAUTHORIZED", async () => {
+    const res = await app.request("/api/v1/me/locations", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ points: [] }),
+    });
+    expect(res.status).toBe(401);
+  });
+
+  it.each([
+    "/api/v1/admin/forecast/arrivals",
+    "/api/v1/admin/forecast/supplies",
+  ])("%s は管理者のトークンがなければ UNAUTHORIZED", async (path) => {
+    const res = await app.request(path);
+    expect(res.status).toBe(401);
+    expect(await res.json()).toMatchObject({ error: { code: "UNAUTHORIZED" } });
+  });
+
+  // 範囲外の days は、DBを使う前に入力の検証で 400 になる
+  it.each(["0", "15", "1.5", "abc"])(
+    "物資配分の days=%s は INVALID_REQUEST",
+    async (days) => {
+      const res = await app.request(
+        `/api/v1/admin/forecast/supplies?days=${days}`,
+        { headers: ADMIN_AUTH },
+      );
+      expect(res.status).toBe(400);
+      expect(await res.json()).toMatchObject({
+        error: {
+          code: "INVALID_REQUEST",
+          details: { issues: [{ path: "days" }] },
+        },
+      });
+    },
+  );
 });
 
 // 属性の保存（#31）は仕様だけ先に定義している。DBを使わずに確かめられる範囲を見る

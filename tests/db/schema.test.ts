@@ -32,7 +32,7 @@ describe("seed", () => {
     await seed(db);
     await seed(db);
     expect(await countOf(shelters)).toBe(3);
-    expect(await countOf(supplies)).toBe(4);
+    expect(await countOf(supplies)).toBe(5);
     const active = await db
       .select()
       .from(disasters)

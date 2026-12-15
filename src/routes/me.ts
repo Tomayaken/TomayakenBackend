@@ -2,6 +2,10 @@ import { createRoute } from "@hono/zod-openapi";
 import { userAuth } from "../middleware/user-auth.js";
 import { MyCheckinsResponse } from "../schemas/checkin.js";
 import { errorResponses, jsonBody, jsonContent } from "../schemas/common.js";
+import {
+  PostLocationsRequest,
+  PostLocationsResponse,
+} from "../schemas/forecast.js";
 import { UserIdParam } from "../schemas/params.js";
 import {
   AddHouseholdMemberRequest,
@@ -10,6 +14,7 @@ import {
   User,
 } from "../schemas/user.js";
 import * as checkinService from "../services/checkin-service.js";
+import * as forecastService from "../services/forecast-service.js";
 import * as userService from "../services/user-service.js";
 import { createRouter, userSecurity } from "./router.js";
 
@@ -117,6 +122,29 @@ const getMyCheckins = createRoute({
   },
 });
 
+const postLocations = createRoute({
+  operationId: "postLocations",
+  method: "post",
+  path: "/me/locations",
+  tags: ["Forecast"],
+  summary: "到着予測に使う位置情報を送信",
+  description: [
+    "通信が途切れたときの再送に対応できるよう、複数の点（1〜100件）をまとめて受け取る。",
+    "- activeな災害がない、または本人が滞在中なら、点を保存せず `{ tracking: false, acceptedCount: 0 }` を返す。アプリはこれを受け取ったら定期送信を止める。",
+    "- accuracy が 100 を超えるか負、isMocked: true、recordedAt がサーバーの時刻より5分を超えて未来または60分より前の点は捨て、保存した件数を acceptedCount に返す。",
+    "- speed・heading の負の値（iOS で取れなかったときの -1）は null として扱う。",
+    "- declaredShelterId は保存する点に紐づけ、最新の有効な点に値があれば向きによる推定より優先する。",
+    "- 受信時に、その利用者の60分より古い位置履歴を削除する。",
+  ].join("\n"),
+  security: userSecurity,
+  middleware: [userAuth] as const,
+  request: { body: jsonBody(PostLocationsRequest) },
+  responses: {
+    200: jsonContent(PostLocationsResponse, "受け付けた結果"),
+    ...errorResponses("INVALID_REQUEST", "UNAUTHORIZED", "SHELTER_NOT_FOUND"),
+  },
+});
+
 export const meRoutes = createRouter()
   .openapi(getHousehold, async (c) => {
     return c.json(await userService.getHousehold(c.var.user), 200);
@@ -148,4 +176,10 @@ export const meRoutes = createRouter()
   })
   .openapi(getMyCheckins, async (c) => {
     return c.json(await checkinService.getMyCheckins(c.var.user), 200);
+  })
+  .openapi(postLocations, async (c) => {
+    return c.json(
+      await forecastService.recordLocations(c.var.user, c.req.valid("json")),
+      200,
+    );
   });

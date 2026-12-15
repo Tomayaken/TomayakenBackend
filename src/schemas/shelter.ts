@@ -1,5 +1,5 @@
 import { z } from "@hono/zod-openapi";
-import { Uuid } from "./common.js";
+import { queryNumber, Uuid } from "./common.js";
 
 export const Shelter = z
   .object({
@@ -35,13 +35,6 @@ export const ShelterRef = Shelter.pick({ id: true, name: true }).openapi(
 
 export const NEARBY_DEFAULT_LIMIT = 5;
 export const NEARBY_MAX_LIMIT = 20;
-
-/**
- * クエリの数値。z.coerce.number() だけだと空文字（`?latitude=`）が 0 になるので、
- * 空文字は「指定なし」として扱う。
- */
-const queryNumber = <T extends z.ZodType>(schema: T) =>
-  z.preprocess((value) => (value === "" ? undefined : value), schema);
 
 export const NearbyQuery = z.object({
   latitude: queryNumber(z.coerce.number().min(-90).max(90)).openapi({

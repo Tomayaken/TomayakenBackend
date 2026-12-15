@@ -1,4 +1,4 @@
-import { sql } from "drizzle-orm";
+import { type SQLWrapper, sql } from "drizzle-orm";
 import {
   boolean,
   check,
@@ -13,6 +13,7 @@ import {
   uuid,
 } from "drizzle-orm/pg-core";
 import { v7 as uuidv7 } from "uuid";
+import { AGE_GROUPS } from "../lib/age-group.js";
 
 // 詳細は docs/database.md を参照
 
@@ -35,6 +36,24 @@ export const SUPPLY_TRANSACTION_TYPES = ["IN", "OUT"] as const;
 export const CONSUMPTION_TYPES = ["daily", "per_person"] as const;
 // user: 利用者アプリからのチェックイン、admin: 管理画面での受付代理チェックイン
 export const CHECKIN_REGISTERED_BY = ["user", "admin"] as const;
+export const CARE_NEED_VALUES = [
+  "mobility",
+  "nursing_care",
+  "pregnancy",
+  "food_allergy",
+  "medical",
+  "visual",
+  "hearing",
+  "other",
+] as const;
+/** 物資の対象にできる性別（unanswered は対象にしない） */
+export const SUPPLY_TARGET_GENDERS = ["male", "female", "other"] as const;
+
+/** text[] の値がすべて values に含まれる（NULL は許す）CHECK 制約の式 */
+const arrayWithin = (column: SQLWrapper, values: readonly string[]) =>
+  sql`${column} is null or ${column} <@ array[${sql.raw(
+    values.map((v) => `'${v}'`).join(", "),
+  )}]::text[]`;
 
 export const disasters = pgTable(
   "disasters",
@@ -97,18 +116,7 @@ export const users = pgTable(
     deviceTokenHash: text("device_token_hash").unique(),
     gender: text("gender", { enum: ["male", "female", "other", "unanswered"] }),
     birthYearMonth: text("birth_year_month"),
-    careNeeds: text("care_needs", {
-      enum: [
-        "mobility",
-        "nursing_care",
-        "pregnancy",
-        "food_allergy",
-        "medical",
-        "visual",
-        "hearing",
-        "other",
-      ],
-    }).array(),
+    careNeeds: text("care_needs", { enum: CARE_NEED_VALUES }).array(),
     careNeedsOther: text("care_needs_other"),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
@@ -145,6 +153,8 @@ export const checkins = pgTable(
       .references(() => shelters.id),
     checkedInAt: timestamp("checked_in_at", { withTimezone: true }).notNull(),
     checkedOutAt: timestamp("checked_out_at", { withTimezone: true }),
+    // チェックイン時点でその避難所の到着予測（180分以内）に入っていたか（カバー率の算出に使う）
+    wasForecasted: boolean("was_forecasted").notNull().default(false),
     // 到着予測のカバー率と、未把握分の属性比率の算出に使う（docs/arrival-forecast.md）
     registeredBy: text("registered_by", { enum: CHECKIN_REGISTERED_BY })
       .notNull()
@@ -182,9 +192,30 @@ export const supplies = pgTable(
     quantityPerPerson: doublePrecision("quantity_per_person")
       .notNull()
       .default(0),
+    // 対象とする属性。すべて未指定（NULLまたは空配列）なら全員、
+    // 1つでも指定があればいずれかに当てはまる人（OR条件）を対象にする
+    targetAgeGroups: text("target_age_groups", { enum: AGE_GROUPS }).array(),
+    targetGenders: text("target_genders", {
+      enum: SUPPLY_TARGET_GENDERS,
+    }).array(),
+    targetCareNeeds: text("target_care_needs", {
+      enum: CARE_NEED_VALUES,
+    }).array(),
     createdAt: createdAt(),
   },
   (t) => [
+    check(
+      "supplies_target_age_groups_check",
+      arrayWithin(t.targetAgeGroups, AGE_GROUPS),
+    ),
+    check(
+      "supplies_target_genders_check",
+      arrayWithin(t.targetGenders, SUPPLY_TARGET_GENDERS),
+    ),
+    check(
+      "supplies_target_care_needs_check",
+      arrayWithin(t.targetCareNeeds, CARE_NEED_VALUES),
+    ),
     check(
       "supplies_consumption_type_check",
       sql`${t.consumptionType} in ('daily', 'per_person')`,
@@ -243,7 +274,7 @@ export const supplyTransactions = pgTable(
 );
 
 // 到着予測に使う位置の履歴（docs/arrival-forecast.md）。
-// 直近の一定時間（60分の案）だけ保持し、古い点は受信時に削除する。
+// 直近60分だけ保持し、古い点は受信時に、すべての点は災害の終了時に削除する。
 // 偽装された位置（isMocked）や精度の悪い点は受信時に捨て、保存しない。
 export const userLocationPoints = pgTable(
   "user_location_points",
@@ -252,6 +283,10 @@ export const userLocationPoints = pgTable(
     userId: uuid("user_id")
       .notNull()
       .references(() => users.id),
+    // 利用者アプリで行き先として申告された避難所
+    declaredShelterId: uuid("declared_shelter_id").references(
+      () => shelters.id,
+    ),
     latitude: doublePrecision("latitude").notNull(),
     longitude: doublePrecision("longitude").notNull(),
     // 水平精度（m）

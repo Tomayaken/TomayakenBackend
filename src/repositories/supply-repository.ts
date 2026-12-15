@@ -1,6 +1,7 @@
 import { and, asc, desc, eq, sql } from "drizzle-orm";
 import type { Executor } from "../db/client.js";
 import {
+  type CONSUMPTION_TYPES,
   type SUPPLY_TRANSACTION_TYPES,
   shelterSupplies,
   supplies,
@@ -131,6 +132,46 @@ export async function findTransactionsByShelter(
       // supply_transactions_shelter_created_idx を使う。同じ時刻なら id（UUIDv7）の新しい順
       .orderBy(desc(supplyTransactions.createdAt), desc(supplyTransactions.id))
   );
+}
+
+export type SupplyMasterRow = SupplyRefRow & {
+  consumptionType: (typeof CONSUMPTION_TYPES)[number];
+  quantityPerPerson: number;
+  targetAgeGroups: string[] | null;
+  targetGenders: string[] | null;
+  targetCareNeeds: string[] | null;
+};
+
+/** 物資マスタを、必要量の計算に使う項目付きで登録順に返す */
+export async function findAllSupplies(
+  db: Executor,
+): Promise<SupplyMasterRow[]> {
+  return db
+    .select({
+      id: supplies.id,
+      name: supplies.name,
+      unit: supplies.unit,
+      consumptionType: supplies.consumptionType,
+      quantityPerPerson: supplies.quantityPerPerson,
+      targetAgeGroups: supplies.targetAgeGroups,
+      targetGenders: supplies.targetGenders,
+      targetCareNeeds: supplies.targetCareNeeds,
+    })
+    .from(supplies)
+    .orderBy(asc(supplies.createdAt), asc(supplies.id));
+}
+
+/** すべての在庫行を返す（行がない組み合わせは在庫0） */
+export async function findAllStock(
+  db: Executor,
+): Promise<{ shelterId: string; supplyId: string; quantity: number }[]> {
+  return db
+    .select({
+      shelterId: shelterSupplies.shelterId,
+      supplyId: shelterSupplies.supplyId,
+      quantity: shelterSupplies.quantity,
+    })
+    .from(shelterSupplies);
 }
 
 export type ShelterSupplyRow = {
