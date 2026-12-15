@@ -82,18 +82,38 @@ export function findActiveByUsers(
   return lock ? query.for(lock, { of: checkins }) : query;
 }
 
+/** 利用者アプリからのチェックイン。滞在中のチェックインがすでにあれば作らずに undefined */
 export async function insertIfAbsent(
   db: Executor,
   values: Pick<CheckinRow, "userId" | "shelterId" | "disasterId">,
 ) {
   const [row] = await db
     .insert(checkins)
-    .values({ ...values, checkedInAt: new Date() })
+    .values({ ...values, checkedInAt: new Date(), registeredBy: "user" })
     .onConflictDoNothing({
       target: checkins.userId,
       where: isNull(checkins.checkedOutAt),
     })
     .returning(checkinFields);
+  return row;
+}
+
+/**
+ * 管理画面の受付で登録したチェックイン（registered_by = 'admin'）を作る。
+ * 代理チェックインで作ったばかりの利用者に使うので、滞在中の重複は起きない
+ */
+export async function insertByAdmin(
+  db: Executor,
+  values: Pick<
+    CheckinRow,
+    "userId" | "shelterId" | "disasterId" | "checkedInAt"
+  >,
+): Promise<CheckinRow> {
+  const [row] = await db
+    .insert(checkins)
+    .values({ ...values, registeredBy: "admin" })
+    .returning(checkinFields);
+  if (!row) throw new Error("Check-in insert returned no row");
   return row;
 }
 

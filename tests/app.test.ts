@@ -1,10 +1,13 @@
+import { Hono } from "hono";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { app } from "../src/app.js";
+import { notImplemented } from "../src/errors/app-error.js";
 import { lambdaApp } from "../src/lambda.js";
 import {
   createDevAdminKeys,
   signDevAdminToken,
 } from "../src/lib/dev-admin-jwt.js";
+import { errorHandler } from "../src/middleware/error-handler.js";
 import { openApiConfig } from "../src/openapi.js";
 import { ADMIN_AUTH, adminToken } from "./admin-auth.js";
 
@@ -75,20 +78,104 @@ describe("共通のエラー形式", () => {
   });
 
   it("未実装のエンドポイントは NOT_IMPLEMENTED", async () => {
-    // 代理チェックイン（#19、優先度低）は最後まで未実装で残る見込みなので例に使う。
-    // DBを使わずに 501 まで届く（管理者認証と入力の検証だけを通る）
-    const res = await app.request(
-      `/api/v1/admin/shelters/${SHELTER_ID}/checkins`,
-      {
-        method: "POST",
-        headers: { ...ADMIN_AUTH, "Content-Type": "application/json" },
-        body: JSON.stringify({ name: "山田花子" }),
-      },
-    );
+    // いまは未実装のエンドポイントがないので、notImplemented() を投げるルートで確かめる
+    const stub = new Hono()
+      .get("/stub", () => notImplemented())
+      .onError(errorHandler);
+    const res = await stub.request("/stub");
     expect(res.status).toBe(501);
     expect(await res.json()).toMatchObject({
       error: { code: "NOT_IMPLEMENTED" },
     });
+  });
+});
+
+describe("代理チェックイン（POST /admin/shelters/:shelterId/checkins）", () => {
+  // 認証と入力の検証は DB を使う前に行う。登録の動作は tests/db/admin-checkins.test.ts
+  const post = (body: unknown, headers: Record<string, string> = ADMIN_AUTH) =>
+    app.request(`/api/v1/admin/shelters/${SHELTER_ID}/checkins`, {
+      method: "POST",
+      headers: { ...headers, "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+
+  it("管理者トークンがなければ UNAUTHORIZED", async () => {
+    const res = await post({ members: [{}] }, {});
+    expect(res.status).toBe(401);
+    expect(await res.json()).toMatchObject({ error: { code: "UNAUTHORIZED" } });
+  });
+
+  it("利用者の端末トークンでは UNAUTHORIZED", async () => {
+    const res = await post(
+      { members: [{}] },
+      { Authorization: "Bearer test-device-token" },
+    );
+    expect(res.status).toBe(401);
+  });
+
+  it.each([
+    ["members がない", {}, "members"],
+    ["members が空", { members: [] }, "members"],
+    [
+      "21人以上",
+      { members: Array.from({ length: 21 }, () => ({})) },
+      "members",
+    ],
+    [
+      "名前が100字を超える",
+      { members: [{ name: "あ".repeat(101) }] },
+      "members.0.name",
+    ],
+    [
+      "性別が選択肢にない",
+      { members: [{ gender: "unknown" }] },
+      "members.0.gender",
+    ],
+    [
+      "生まれた年月の形式が違う",
+      { members: [{ birthYearMonth: "1950/08" }] },
+      "members.0.birthYearMonth",
+    ],
+    [
+      "配慮の種類が重複している",
+      { members: [{ careNeeds: ["mobility", "mobility"] }] },
+      "members.0.careNeeds",
+    ],
+    [
+      "careNeeds に other がないのに careNeedsOther がある",
+      { members: [{}, { careNeeds: ["medical"], careNeedsOther: "透析" }] },
+      "members.1.careNeedsOther",
+    ],
+    [
+      "careNeeds を送らずに careNeedsOther だけがある",
+      { members: [{}, { careNeedsOther: "透析" }] },
+      "members.1.careNeedsOther",
+    ],
+    [
+      "careNeeds が null なのに careNeedsOther がある",
+      { members: [{ careNeeds: null, careNeedsOther: "透析" }] },
+      "members.0.careNeedsOther",
+    ],
+  ])("%s なら INVALID_REQUEST", async (_, body, path) => {
+    const res = await post(body);
+    expect(res.status).toBe(400);
+    const json = (await res.json()) as {
+      error: { code: string; details: { issues: { path: string }[] } };
+    };
+    expect(json.error.code).toBe("INVALID_REQUEST");
+    // 同じ理由の指摘が重複しない
+    expect(json.error.details.issues).toEqual([
+      { path, message: expect.any(String) },
+    ]);
+  });
+
+  it("避難所IDがUUIDでなければ INVALID_REQUEST", async () => {
+    const res = await app.request("/api/v1/admin/shelters/nope/checkins", {
+      method: "POST",
+      headers: { ...ADMIN_AUTH, "Content-Type": "application/json" },
+      body: JSON.stringify({ members: [{}] }),
+    });
+    expect(res.status).toBe(400);
   });
 });
 

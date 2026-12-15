@@ -79,7 +79,7 @@
 | --- | --- | --- | --- |
 | id | uuid | PK | アプリ利用者はアプリが生成したUUID。世帯メンバー・代理登録はサーバーが生成 |
 | household_id | uuid | FK → households.id, NOT NULL | |
-| name | text | NOT NULL | |
+| name | text | NOT NULL | 代理チェックインで名前を省略した人は `名前未入力` |
 | has_device | boolean | NOT NULL, 既定 false | アプリから自分で登録した利用者（端末を持つ本人）なら true |
 | device_token_hash | text | NULL可, UNIQUE | 端末トークン（利用者APIの認証に使う）の SHA-256（16進）。端末を持たない家族・代理登録は null |
 | gender | text | CHECK (`male` / `female` / `other` / `unanswered`) | 未入力は NULL |
@@ -91,6 +91,7 @@
 
 - アプリ利用者が初めて登録されたとき、その人だけの世帯を同時に作る。
 - 端末を持たない家族は同じ `household_id` のユーザーとして追加する（`has_device = false`）。
+- 管理画面の代理チェックインでは、一緒に来たグループで新しい世帯を1つ作り、メンバーを `has_device = false`・`device_token_hash = null` のユーザーとして作る。受付の混雑時は名前を聞かずに記録できるよう、名前を省略したら `名前未入力` を入れる（`name` は NOT NULL のまま）。
 - 利用者APIの認証に使えるのは `has_device = true` の利用者だけ。登録のときに作った端末トークンの SHA-256 を `device_token_hash` に持つ（一意）。トークン自体は保存しない。家族・代理登録は `device_token_hash` が null で、`PUT /users/:userId` での登録・改名もさせない。
 - 同じ世帯のメンバーは互いにチェックイン・チェックアウトできる（上下関係はない）。
 - 属性（`gender` 〜 `care_needs_other`）は災害をまたいで使う。アプリを入れたときに事前に登録しておき、到着予測と物資の必要量の計算に使う（[api.md](./api.md#属性)）。
@@ -237,6 +238,20 @@ BEGIN
   残りのユーザー分の checkins INSERT
 COMMIT
 ```
+
+### 代理チェックイン
+
+```text
+BEGIN
+  shelters の存在を確認（なければ SHELTER_NOT_FOUND でROLLBACK）
+  disasters を SELECT ... WHERE status = 'active' FOR SHARE
+    - なければ NO_ACTIVE_DISASTER でROLLBACK
+  households INSERT（グループで1件）
+  メンバーごとに users INSERT（has_device = false）と checkins INSERT（registered_by = 'admin'）
+COMMIT
+```
+
+- 新しく作った利用者だけをチェックインするので、滞在中のチェックインの確認はしない。
 
 ### 災害の終了
 

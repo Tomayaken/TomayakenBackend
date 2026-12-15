@@ -1,5 +1,5 @@
 import { z } from "@hono/zod-openapi";
-import { DateTime, itemsOf, Name, Uuid } from "./common.js";
+import { DateTime, itemsOf, Uuid } from "./common.js";
 import { ShelterRef } from "./shelter.js";
 import {
   checkCareNeedsOther,
@@ -131,10 +131,69 @@ export const ShelterOccupantSummary = z
   })
   .openapi("ShelterOccupantSummary");
 
+/** 代理チェックインで1回に登録できる人数の上限 */
+export const PROXY_CHECKIN_MAX_MEMBERS = 20;
+
+export const ProxyCheckinMember = checkCareNeedsOther(
+  MemberAttributesInput.extend({
+    name: z.string().trim().max(100).nullable().optional().openapi({
+      description:
+        "名前（任意、100字まで）。省略・null・空文字（空白だけを含む）のときは「名前未入力」として登録する",
+      example: "鈴木一郎",
+    }),
+  }),
+)
+  // 新しく作る利用者なので、保存済みの careNeeds はない。careNeeds を送らずに
+  // careNeedsOther だけを送ったときも、どの項目が悪いかを details.issues で返す
+  // （careNeeds を送ったときは checkCareNeedsOther が見る）
+  .superRefine(({ careNeeds, careNeedsOther }, ctx) => {
+    if (careNeeds === undefined && careNeedsOther != null) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["careNeedsOther"],
+        message: 'Requires "other" in careNeeds.',
+      });
+    }
+  })
+  .openapi("ProxyCheckinMember", {
+    description: [
+      "代理チェックインで登録する1人分。すべて任意で、{} でもよい（人数だけを記録する）。",
+      "- 属性の項目と検証のルールは MemberAttributesInput と同じ。新しく作る利用者なので、省略した項目と null は未入力として保存する。",
+      "- careNeedsOther を送るときは、careNeeds に other を含める（INVALID_REQUEST）。",
+    ].join("\n"),
+  });
+
 export const ProxyCheckinRequest = z
-  .object({ name: Name })
-  .openapi("ProxyCheckinRequest");
+  .object({
+    members: z
+      .array(ProxyCheckinMember)
+      .min(1)
+      .max(PROXY_CHECKIN_MAX_MEMBERS)
+      .openapi({
+        description: `一緒に来たグループ（家族など）のメンバー。1〜${PROXY_CHECKIN_MAX_MEMBERS}人。単身なら1人だけを入れる。グループで1つの世帯を作る`,
+      }),
+  })
+  .openapi("ProxyCheckinRequest", {
+    example: {
+      members: [
+        {
+          name: "鈴木一郎",
+          gender: "male",
+          birthYearMonth: "1948-02",
+          careNeeds: ["mobility"],
+        },
+        { gender: "female", birthYearMonth: "1950-08" },
+      ],
+    },
+  });
 
 export const ProxyCheckinResponse = z
-  .object({ user: User, checkin: Checkin })
+  .object({
+    householdId: Uuid.openapi({
+      description: "グループのために作った世帯の ID",
+    }),
+    items: z
+      .array(z.object({ user: User, checkin: Checkin }))
+      .openapi({ description: "リクエストの members と同じ順" }),
+  })
   .openapi("ProxyCheckinResponse");

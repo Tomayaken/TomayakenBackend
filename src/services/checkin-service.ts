@@ -72,6 +72,62 @@ export async function getOccupantSummary(shelterId: string) {
   return summary;
 }
 
+/**
+ * 代理チェックインで名前を省略した人の名前。users.name は NOT NULL なので、この値を入れる。
+ * docs/api.md・OpenAPI（src/schemas/checkin.ts）にも同じ値を書いている
+ */
+export const UNNAMED_MEMBER_NAME = "名前未入力";
+
+export type ProxyCheckinMember = Partial<userRepository.Attributes> & {
+  name?: string | null;
+};
+
+/**
+ * 管理画面の受付での代理チェックイン。一緒に来たグループで新しい世帯を1つ作り、
+ * メンバーごとに端末を持たない利用者とチェックイン（registered_by = 'admin'）を作る。
+ * 全員分を1トランザクションで処理する。
+ */
+export async function proxyCheckIn(
+  shelterId: string,
+  members: ProxyCheckinMember[],
+) {
+  const now = new Date();
+  // 属性の組み合わせの検証は、DBにつなぐ前に済ませる
+  const values = members.map(({ name, ...attributes }) => ({
+    name: name?.trim() || UNNAMED_MEMBER_NAME,
+    ...attributePatch(undefined, attributes),
+  }));
+  return getDb().transaction(async (tx) => {
+    if (!(await shelterRepository.existsById(tx, shelterId))) {
+      throw new AppError("SHELTER_NOT_FOUND");
+    }
+    // 災害の終了と競合しないよう、active な災害の行を FOR SHARE で読む
+    // （docs/database.md「災害の終了」）
+    const disaster = await disasterRepository.findActive(tx, "share");
+    if (!disaster) throw new AppError("NO_ACTIVE_DISASTER");
+
+    const householdId = await userRepository.insertHousehold(tx);
+    const items = [];
+    for (const member of values) {
+      const user = await userRepository.insertMember(tx, {
+        ...member,
+        householdId,
+      });
+      const checkin = await checkinRepository.insertByAdmin(tx, {
+        userId: user.id,
+        shelterId,
+        disasterId: disaster.id,
+        checkedInAt: now,
+      });
+      items.push({
+        user: withAgeGroup(user, now),
+        checkin: toCheckin(checkin),
+      });
+    }
+    return { householdId, items };
+  });
+}
+
 /** 管理画面からの代理チェックアウト。世帯の制約はない */
 export async function proxyCheckout(checkinId: string) {
   const db = getDb();
