@@ -1,0 +1,2 @@
+ALTER TABLE "checkins" ADD COLUMN "registered_by" text DEFAULT 'user' NOT NULL;--> statement-breakpoint
+ALTER TABLE "checkins" ADD CONSTRAINT "checkins_registered_by_check" CHECK ("checkins"."registered_by" in ('user', 'admin'));

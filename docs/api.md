@@ -76,7 +76,7 @@
 | --- | --- | --- | --- |
 | GET | `/admin/shelters/:shelterId/checkins` | 避難者一覧 | Admin |
 | GET | `/admin/shelters/:shelterId/checkins/summary` | 滞在者の属性別の人数 | Admin |
-| POST | `/admin/shelters/:shelterId/checkins` | 代理チェックイン（優先度低） | Admin |
+| POST | `/admin/shelters/:shelterId/checkins` | 代理チェックイン（アプリを使っていない人の受付。グループまとめて可） | Admin |
 | POST | `/admin/checkins/:checkinId/checkout` | 代理チェックアウト | Admin |
 | POST | `/admin/shelters/:shelterId/supplies/:supplyId/in` | 入庫 | Admin |
 | POST | `/admin/shelters/:shelterId/supplies/:supplyId/out` | 配布 | Admin |
@@ -112,7 +112,7 @@
 }
 ```
 
-- `currentOccupancy`: `checked_out_at IS NULL` のチェックイン数。
+- `currentOccupancy`: `checked_out_at IS NULL` のチェックイン数（受付での代理チェックインを含む）。
 - `isOverCapacity`: `currentOccupancy > capacity`。満員でもチェックインは拒否しない。
 
 ### `GET /shelters/nearby?latitude=&longitude=&limit=`
@@ -497,13 +497,70 @@ activeな災害で、いま避難所に滞在している（チェックアウ�
 - `unknown` / `careNeedsUnknown` はその項目が未入力の人数。
 - `byCareNeed` は1人が複数を選べるので、合計は `total` と一致しない。配慮が必要な人の数は `withCareNeeds` を使う。
 
-### `POST /admin/shelters/:shelterId/checkins`（優先度低）
+### `POST /admin/shelters/:shelterId/checkins`
 
-スマホを持たない人を運営者が代理でチェックインする。ユーザー（と単独の世帯）を同時に作成する。
+アプリを使っていない人（スマホを持たない人、アプリを入れていない人など）を、避難所の受付で運営者が代わりにチェックインする。アプリを使っていない人も現在人数（`currentOccupancy`）と物資の計算に入れ、到着予測のカバー率を求める（[arrival-forecast.md](./arrival-forecast.md#4-カバー率による補正)）ために使う。
 
-Request: `{ "name": "鈴木一郎" }`
+Request:
 
-Response: 作成したユーザーとチェックイン（`{ "user": {...}, "checkin": {...} }`）
+```json
+{
+  "members": [
+    { "name": "鈴木一郎", "gender": "male", "birthYearMonth": "1948-02", "careNeeds": ["mobility"] },
+    { "gender": "female", "birthYearMonth": "1950-08" },
+    {}
+  ]
+}
+```
+
+- `members`: 一緒に来たグループ（家族など）のメンバー。1〜20人。単身なら1人だけを入れる。
+- グループで1つの新しい世帯を作り、メンバーごとに端末を持たない利用者（`hasDevice: false`、端末トークンなし）とチェックインを作る。全員分を1トランザクションで処理し、失敗したら誰も登録しない。
+- 名前（`name`）は任意。受付が混んでいても、人数と属性だけで記録できるようにする。省略・`null`・空文字（空白だけを含む）のときは `"名前未入力"` という名前で登録する（`users.name` は NOT NULL のため）。100字まで。
+- 属性（`gender`・`birthYearMonth`・`careNeeds`・`careNeedsOther`）はすべて任意で、項目と検証のルールは[属性](#属性)と同じ。新しく作る利用者なので、省略した項目と `null` は未入力として保存する。`careNeedsOther` を送るときは `careNeeds` に `other` を含める。
+- チェックインはactiveな災害に自動で紐づき、受付で登録したもの（`checkins.registered_by = 'admin'`）として記録する。利用者アプリのチェックインは `'user'`。
+- いつも新しい利用者を作るので、別の避難所に滞在中（`ALREADY_CHECKED_IN`）にはならない。アプリの利用者が受付に来たときは、代理チェックインではなくアプリでチェックインしてもらう（二重に数えないため）。
+
+Response（`201`）: 作った世帯のIDと、メンバーごとの利用者とチェックイン。`items` はリクエストの `members` と同じ順。
+
+```json
+{
+  "householdId": "0193...",
+  "items": [
+    {
+      "user": {
+        "id": "0193...",
+        "name": "鈴木一郎",
+        "householdId": "0193...",
+        "gender": "male",
+        "birthYearMonth": "1948-02",
+        "careNeeds": ["mobility"],
+        "careNeedsOther": null,
+        "ageGroup": "elderly"
+      },
+      "checkin": {
+        "id": "0193...",
+        "userId": "0193...",
+        "shelterId": "0193...",
+        "disasterId": "0193...",
+        "checkedInAt": "2026-11-03T13:30:00+09:00",
+        "checkedOutAt": null
+      }
+    }
+  ]
+}
+```
+
+エラー:
+
+| code | status | 条件 |
+| --- | --- | --- |
+| `INVALID_REQUEST` | 400 | `members` が0人・21人以上、属性の値が不正など |
+| `UNAUTHORIZED` | 401 | |
+| `SHELTER_NOT_FOUND` | 404 | |
+| `NO_ACTIVE_DISASTER` | 409 | activeな災害がない |
+
+- 利用者アプリのチェックインと同じく、active な災害の行を `FOR SHARE` で読んでから登録する。災害の終了と同時に来ても、終了後に滞在中のまま残らない（[database.md](./database.md#災害の終了)）。
+- 帰るときは代理チェックアウト（`POST /admin/checkins/:checkinId/checkout`）を使う。
 
 ### `POST /admin/checkins/:checkinId/checkout`
 

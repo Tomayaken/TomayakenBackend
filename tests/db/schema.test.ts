@@ -1,12 +1,14 @@
-import { count, eq } from "drizzle-orm";
+import { count, eq, sql } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import {
+  checkins,
   disasters,
   shelterSupplies,
   shelters,
   supplies,
 } from "../../src/db/schema.js";
 import { SEED_IDS, seed } from "../../src/db/seed.js";
+import { createUser } from "./fixtures.js";
 import { PG_ERROR, pgErrorCode, testDb } from "./helpers.js";
 
 const db = testDb();
@@ -68,6 +70,30 @@ describe("DBの制約", () => {
     const error = await db
       .insert(shelters)
       .values({ name: "範囲外", capacity: 10, latitude: 91, longitude: 139 })
+      .catch((e: unknown) => e);
+    expect(pgErrorCode(error)).toBe(PG_ERROR.CHECK_VIOLATION);
+  });
+
+  it("チェックインの registered_by は既定で user、user / admin 以外は入らない", async () => {
+    await seed(db);
+    const user = await createUser(db);
+    const values = {
+      disasterId: SEED_IDS.disaster,
+      userId: user.id,
+      shelterId: SEED_IDS.shelters.gymnasium,
+      checkedInAt: new Date(),
+    };
+    const [row] = await db
+      .insert(checkins)
+      .values({ ...values, checkedOutAt: new Date() })
+      .returning();
+    expect(row?.registeredBy).toBe("user");
+
+    const error = await db
+      .execute(
+        sql`insert into checkins (id, disaster_id, user_id, shelter_id, checked_in_at, registered_by)
+            values (gen_random_uuid(), ${values.disasterId}, ${values.userId}, ${values.shelterId}, now(), 'staff')`,
+      )
       .catch((e: unknown) => e);
     expect(pgErrorCode(error)).toBe(PG_ERROR.CHECK_VIOLATION);
   });

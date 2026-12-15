@@ -49,11 +49,20 @@
 - 避難所ごとの属性別の人数は `GET /api/v1/admin/shelters/:shelterId/checkins/summary` で取得する。個人情報を含まない集計値で、滞在者がいない場合は各項目が0になる。
 - 代理チェックアウト: `POST /api/v1/admin/checkins/:checkinId/checkout`。
 
-## 7. 代理チェックイン（優先度低）
+## 7. 代理チェックイン（受付）
 
-- スマホを持たない人のために、名前を入力してチェックインするフォーム。
-- `POST /api/v1/admin/shelters/:shelterId/checkins`（body: `{ "name" }`）。
-- バックエンド側も優先度低のため、実装状況を確認してから着手してほしい。
+アプリを使っていない人（スマホを持たない人、アプリを入れていない人など）を、避難所の受付で登録する画面。現在人数と物資の計算に入れるほか、到着予測のカバー率（[arrival-forecast.md](../arrival-forecast.md#4-カバー率による補正)）の計算にも使うので、**アプリを使っていない人は全員ここで登録する**運用を前提にしている。
+
+- `POST /api/v1/admin/shelters/:shelterId/checkins`。成功は `201`。
+- 一緒に来たグループ（家族など）を1回でまとめて登録する。body は `{ "members": [ {...}, {...} ] }`（1〜20人）。単身なら1人だけを入れる。グループで1つの世帯ができる。
+  - 「人数」を入れると、その数だけメンバーの入力欄が出る形を想定している。
+- メンバーごとの入力はすべて任意。受付が混んでいるときは、人数だけ（`{}` を人数分）でも登録できるようにする。
+  - `name`: 名前。省略・空欄なら、サーバーが「名前未入力」という名前で登録する。避難者一覧でもその名前で返る。
+  - 属性: `gender`・`birthYearMonth`・`careNeeds`・`careNeedsOther`（[api.md の属性](../api.md#属性)と同じ。`careNeedsOther` は `careNeeds` に `other` を選んだときだけ入力できる）。性別・生まれた年月・配慮の有無は、分かる範囲で入力してもらえると物資の計算の精度が上がる。
+- レスポンスは `{ "householdId", "items": [{ "user", "checkin" }] }`（`items` は送った順）。
+- エラー: `404 SHELTER_NOT_FOUND`、`409 NO_ACTIVE_DISASTER`（activeな災害がない。災害を開始するよう案内する）、`400 INVALID_REQUEST`。
+- アプリを使っている人は、受付でもアプリでチェックインしてもらう（代理チェックインで登録すると、同じ人が二重に数えられる）。画面に注意書きを出してほしい。
+- 帰るときは、避難者一覧から代理チェックアウト（`POST /api/v1/admin/checkins/:checkinId/checkout`）を使う。
 
 ## 8. 物資管理
 

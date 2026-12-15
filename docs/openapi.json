@@ -1043,31 +1043,89 @@
       "ProxyCheckinResponse": {
         "type": "object",
         "properties": {
-          "user": {
-            "$ref": "#/components/schemas/User"
+          "householdId": {
+            "type": "string",
+            "format": "uuid",
+            "example": "01a19fe0-339a-77ad-8adf-2fd52c8110fa",
+            "description": "グループのために作った世帯の ID"
           },
-          "checkin": {
-            "$ref": "#/components/schemas/Checkin"
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "user": {
+                  "$ref": "#/components/schemas/User"
+                },
+                "checkin": {
+                  "$ref": "#/components/schemas/Checkin"
+                }
+              },
+              "required": [
+                "user",
+                "checkin"
+              ]
+            },
+            "description": "リクエストの members と同じ順"
           }
         },
         "required": [
-          "user",
-          "checkin"
+          "householdId",
+          "items"
         ]
       },
       "ProxyCheckinRequest": {
         "type": "object",
         "properties": {
-          "name": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 100,
-            "example": "山田太郎"
+          "members": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProxyCheckinMember"
+            },
+            "minItems": 1,
+            "maxItems": 20,
+            "description": "一緒に来たグループ（家族など）のメンバー。1〜20人。単身なら1人だけを入れる。グループで1つの世帯を作る"
           }
         },
         "required": [
-          "name"
-        ]
+          "members"
+        ],
+        "example": {
+          "members": [
+            {
+              "name": "鈴木一郎",
+              "gender": "male",
+              "birthYearMonth": "1948-02",
+              "careNeeds": [
+                "mobility"
+              ]
+            },
+            {
+              "gender": "female",
+              "birthYearMonth": "1950-08"
+            }
+          ]
+        }
+      },
+      "ProxyCheckinMember": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/MemberAttributesInput"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "nullable": true,
+                "maxLength": 100,
+                "description": "名前（任意、100字まで）。省略・null・空文字（空白だけを含む）のときは「名前未入力」として登録する",
+                "example": "鈴木一郎"
+              }
+            }
+          }
+        ],
+        "description": "代理チェックインで登録する1人分。すべて任意で、{} でもよい（人数だけを記録する）。\n- 属性の項目と検証のルールは MemberAttributesInput と同じ。新しく作る利用者なので、省略した項目と null は未入力として保存する。\n- careNeedsOther を送るときは、careNeeds に other を含める（INVALID_REQUEST）。"
       },
       "SupplyOperationRequest": {
         "type": "object",
@@ -2234,8 +2292,8 @@
         "tags": [
           "Admin"
         ],
-        "summary": "代理チェックイン（優先度低）",
-        "description": "スマホを持たない人を運営者が代理でチェックインする。ユーザー（と単独の世帯）を同時に作成する。",
+        "summary": "代理チェックイン",
+        "description": "アプリを使っていない人を、避難所の受付で運営者が代わりにチェックインする。\n- 一緒に来たグループ（単身または家族など）を1回で登録する。グループで1つの新しい世帯を作り、メンバーごとに端末を持たない利用者とチェックインを作る。\n- 名前は任意。省略したメンバーは「名前未入力」という名前で登録する。属性もすべて任意。\n- チェックインは active な災害に紐づき、受付で登録したもの（registered_by = admin）として記録する。到着予測のカバー率の計算に使う。\n- いつも新しい利用者を作るので、別の避難所に滞在中（ALREADY_CHECKED_IN）にはならない。\n- 全員分を1トランザクションで処理し、失敗したら誰も登録しない。",
         "security": [
           {
             "AdminToken": []
@@ -2265,7 +2323,7 @@
         },
         "responses": {
           "201": {
-            "description": "作成したユーザーとチェックイン",
+            "description": "作成した世帯と、メンバーごとの利用者とチェックイン",
             "content": {
               "application/json": {
                 "schema": {

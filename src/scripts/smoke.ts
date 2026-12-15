@@ -184,7 +184,7 @@ const proxy = await call(
   {
     method: "POST",
     admin: true,
-    body: { name: "スモークテスト 代理" },
+    body: { members: [{ name: "スモークテスト 代理" }] },
     expect: 201,
   },
 );
@@ -193,15 +193,11 @@ await call(
   `/admin/shelters/${shelter.id}/checkins?status=active`,
   { admin: true },
 );
-if (proxy) {
-  await call(
-    "代理チェックアウト",
-    `/admin/checkins/${proxy.checkin.id}/checkout`,
-    {
-      method: "POST",
-      admin: true,
-    },
-  );
+for (const { checkin } of proxy?.items ?? []) {
+  await call("代理チェックアウト", `/admin/checkins/${checkin.id}/checkout`, {
+    method: "POST",
+    admin: true,
+  });
 }
 
 if (supply) {

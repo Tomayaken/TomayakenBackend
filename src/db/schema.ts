@@ -33,6 +33,8 @@ const updatedAt = () =>
 export const DISASTER_STATUSES = ["active", "closed"] as const;
 export const SUPPLY_TRANSACTION_TYPES = ["IN", "OUT"] as const;
 export const CONSUMPTION_TYPES = ["daily", "per_person"] as const;
+// user: 利用者アプリからのチェックイン、admin: 管理画面での受付代理チェックイン
+export const CHECKIN_REGISTERED_BY = ["user", "admin"] as const;
 
 export const disasters = pgTable(
   "disasters",
@@ -143,9 +145,17 @@ export const checkins = pgTable(
       .references(() => shelters.id),
     checkedInAt: timestamp("checked_in_at", { withTimezone: true }).notNull(),
     checkedOutAt: timestamp("checked_out_at", { withTimezone: true }),
+    // 到着予測のカバー率と、未把握分の属性比率の算出に使う（docs/arrival-forecast.md）
+    registeredBy: text("registered_by", { enum: CHECKIN_REGISTERED_BY })
+      .notNull()
+      .default("user"),
     createdAt: createdAt(),
   },
   (t) => [
+    check(
+      "checkins_registered_by_check",
+      sql`${t.registeredBy} in ('user', 'admin')`,
+    ),
     // 同時に複数の避難所へ滞在できない
     uniqueIndex("checkins_single_active_per_user_idx")
       .on(t.userId)

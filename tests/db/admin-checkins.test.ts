@@ -1,11 +1,24 @@
-import { eq } from "drizzle-orm";
-import { beforeEach, describe, expect, it } from "vitest";
+import { eq, inArray, sql } from "drizzle-orm";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { app } from "../../src/app.js";
-import { checkins, disasters } from "../../src/db/schema.js";
+import {
+  checkins,
+  disasters,
+  households,
+  shelters,
+  users,
+} from "../../src/db/schema.js";
 import { SEED_IDS, seed } from "../../src/db/seed.js";
+import { currentYearMonth } from "../../src/lib/age-group.js";
 import * as checkinService from "../../src/services/checkin-service.js";
+import { closeDisaster } from "../../src/services/disaster-service.js";
 import { ADMIN_AUTH as ADMIN } from "../admin-auth.js";
-import { createCheckin, createDisaster, createUser } from "./fixtures.js";
+import {
+  asUser,
+  createCheckin,
+  createDisaster,
+  createUser,
+} from "./fixtures.js";
 import { testDb } from "./helpers.js";
 
 const db = testDb();
@@ -265,3 +278,375 @@ describe("POST /api/v1/admin/checkins/:checkinId/checkout", () => {
     });
   });
 });
+
+describe("POST /api/v1/admin/shelters/:shelterId/checkins（代理チェックイン）", () => {
+  type ProxyItem = {
+    user: {
+      id: string;
+      name: string;
+      householdId: string;
+      gender: string | null;
+      birthYearMonth: string | null;
+      careNeeds: string[] | null;
+      careNeedsOther: string | null;
+      ageGroup: string | null;
+    };
+    checkin: {
+      id: string;
+      userId: string;
+      shelterId: string;
+      disasterId: string;
+      checkedInAt: string;
+      checkedOutAt: string | null;
+    };
+  };
+  type ProxyBody = { householdId: string; items: ProxyItem[] };
+
+  const proxyCheckIn = (
+    body: unknown,
+    shelterId: string = S.gymnasium,
+    headers: Record<string, string> = ADMIN,
+  ) =>
+    app.request(`/api/v1/admin/shelters/${shelterId}/checkins`, {
+      method: "POST",
+      headers: { ...headers, "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+
+  const occupancy = async (shelterId = S.gymnasium) => {
+    const res = await app.request(`/api/v1/shelters/${shelterId}`);
+    return ((await res.json()) as { currentOccupancy: number })
+      .currentOccupancy;
+  };
+
+  const countRows = async () => ({
+    households: (await db.select().from(households)).length,
+    users: (await db.select().from(users)).length,
+    checkins: (await db.select().from(checkins)).length,
+  });
+
+  it("単身の人を登録し、端末を持たない利用者と admin のチェックインを作る", async () => {
+    const before = await occupancy();
+    const res = await proxyCheckIn({ members: [{ name: "  鈴木一郎  " }] });
+    expect(res.status).toBe(201);
+    const body = (await res.json()) as ProxyBody;
+    expect(body.items).toHaveLength(1);
+    const [item] = body.items;
+    expect(item).toEqual({
+      user: {
+        id: expect.any(String),
+        name: "鈴木一郎",
+        householdId: body.householdId,
+        gender: null,
+        birthYearMonth: null,
+        careNeeds: null,
+        careNeedsOther: null,
+        ageGroup: null,
+      },
+      checkin: {
+        id: expect.any(String),
+        userId: item?.user.id,
+        shelterId: S.gymnasium,
+        disasterId: SEED_IDS.disaster,
+        checkedInAt: expect.any(String),
+        checkedOutAt: null,
+      },
+    });
+
+    const [user] = await db
+      .select()
+      .from(users)
+      .where(eq(users.id, item?.user.id ?? ""));
+    expect(user).toMatchObject({
+      householdId: body.householdId,
+      hasDevice: false,
+      deviceTokenHash: null,
+    });
+    const [checkin] = await db
+      .select()
+      .from(checkins)
+      .where(eq(checkins.id, item?.checkin.id ?? ""));
+    expect(checkin).toMatchObject({
+      registeredBy: "admin",
+      checkedOutAt: null,
+    });
+    expect(await occupancy()).toBe(before + 1);
+  });
+
+  it("グループを1つの新しい世帯にまとめ、リクエストの順に返す", async () => {
+    const existing = await createUser(db);
+    const before = await countRows();
+    const res = await proxyCheckIn({
+      members: [{ name: "山田太郎" }, { name: "山田花子" }, {}],
+    });
+    expect(res.status).toBe(201);
+    const body = (await res.json()) as ProxyBody;
+    expect(body.items.map((i) => i.user.name)).toEqual([
+      "山田太郎",
+      "山田花子",
+      checkinService.UNNAMED_MEMBER_NAME,
+    ]);
+    expect(body.householdId).not.toBe(existing.householdId);
+    expect(new Set(body.items.map((i) => i.user.householdId))).toEqual(
+      new Set([body.householdId]),
+    );
+    // 3人が同じ時刻にチェックインする
+    expect(new Set(body.items.map((i) => i.checkin.checkedInAt)).size).toBe(1);
+
+    expect(await countRows()).toEqual({
+      households: before.households + 1,
+      users: before.users + 3,
+      checkins: before.checkins + 3,
+    });
+    const members = await db
+      .select()
+      .from(users)
+      .where(eq(users.householdId, body.householdId));
+    expect(members).toHaveLength(3);
+    expect(members.every((m) => !m.hasDevice && !m.deviceTokenHash)).toBe(true);
+    const rows = await db
+      .select()
+      .from(checkins)
+      .where(
+        inArray(
+          checkins.id,
+          body.items.map((i) => i.checkin.id),
+        ),
+      );
+    expect(rows.map((r) => r.registeredBy)).toEqual([
+      "admin",
+      "admin",
+      "admin",
+    ]);
+  });
+
+  it.each([
+    ["省略", {}],
+    ["null", { name: null }],
+    ["空白だけ", { name: "   " }],
+  ])("名前が%sなら「名前未入力」で登録する", async (_, member) => {
+    const res = await proxyCheckIn({ members: [member] });
+    expect(res.status).toBe(201);
+    const body = (await res.json()) as ProxyBody;
+    expect(body.items[0]?.user.name).toBe("名前未入力");
+    const [user] = await db
+      .select()
+      .from(users)
+      .where(eq(users.id, body.items[0]?.user.id ?? ""));
+    expect(user?.name).toBe("名前未入力");
+  });
+
+  it("メンバーごとの属性を保存し、年齢区分を付けて返す", async () => {
+    // 今月生まれは、いつテストを流しても乳幼児になる
+    const thisMonth = currentYearMonth();
+    const res = await proxyCheckIn({
+      members: [
+        {
+          gender: "male",
+          birthYearMonth: "1948-02",
+          careNeeds: ["mobility", "other"],
+          careNeedsOther: "ペースメーカーを使用",
+        },
+        { gender: "female", birthYearMonth: thisMonth, careNeeds: [] },
+        { careNeeds: null },
+      ],
+    });
+    expect(res.status).toBe(201);
+    const body = (await res.json()) as ProxyBody;
+    expect(body.items.map((i) => i.user)).toEqual([
+      expect.objectContaining({
+        gender: "male",
+        birthYearMonth: "1948-02",
+        careNeeds: ["mobility", "other"],
+        careNeedsOther: "ペースメーカーを使用",
+        ageGroup: "elderly",
+      }),
+      expect.objectContaining({
+        gender: "female",
+        birthYearMonth: thisMonth,
+        careNeeds: [],
+        careNeedsOther: null,
+        ageGroup: "infant",
+      }),
+      expect.objectContaining({
+        gender: null,
+        birthYearMonth: null,
+        careNeeds: null,
+        careNeedsOther: null,
+        ageGroup: null,
+      }),
+    ]);
+    const [saved] = await db
+      .select()
+      .from(users)
+      .where(eq(users.id, body.items[0]?.user.id ?? ""));
+    expect(saved).toMatchObject({
+      gender: "male",
+      birthYearMonth: "1948-02",
+      careNeeds: ["mobility", "other"],
+      careNeedsOther: "ペースメーカーを使用",
+    });
+  });
+
+  it("避難者一覧と属性別の人数に反映される", async () => {
+    const res = await proxyCheckIn({
+      members: [
+        { name: "高齢者", birthYearMonth: "1948-02", careNeeds: ["mobility"] },
+        { gender: "female" },
+      ],
+    });
+    const body = (await res.json()) as ProxyBody;
+
+    const list = await app.request(
+      `/api/v1/admin/shelters/${S.gymnasium}/checkins?status=active`,
+      { headers: ADMIN },
+    );
+    const listed = (await list.json()) as { items: { id: string }[] };
+    expect(listed.items.map((i) => i.id)).toEqual(
+      expect.arrayContaining(body.items.map((i) => i.checkin.id)),
+    );
+
+    const summary = await app.request(
+      `/api/v1/admin/shelters/${S.gymnasium}/checkins/summary`,
+      { headers: ADMIN },
+    );
+    expect(await summary.json()).toMatchObject({
+      total: 2,
+      byAgeGroup: { elderly: 1, unknown: 1 },
+      byGender: { female: 1, unknown: 1 },
+      byCareNeed: { mobility: 1 },
+      withCareNeeds: 1,
+      careNeedsUnknown: 1,
+    });
+  });
+
+  it("代理チェックアウトで現在人数から外れる", async () => {
+    const res = await proxyCheckIn({ members: [{}] });
+    const body = (await res.json()) as ProxyBody;
+    const before = await occupancy();
+    const out = await app.request(
+      `/api/v1/admin/checkins/${body.items[0]?.checkin.id}/checkout`,
+      { method: "POST", headers: ADMIN },
+    );
+    expect(out.status).toBe(200);
+    expect(await occupancy()).toBe(before - 1);
+  });
+
+  it("利用者アプリのチェックインは registered_by = user で記録する", async () => {
+    const owner = await createUser(db);
+    const res = await app.request(`/api/v1/shelters/${S.gymnasium}/checkins`, {
+      method: "POST",
+      headers: { ...asUser(owner.id), "Content-Type": "application/json" },
+      body: JSON.stringify({}),
+    });
+    expect(res.status).toBe(201);
+    const [row] = await db
+      .select()
+      .from(checkins)
+      .where(eq(checkins.userId, owner.id));
+    expect(row?.registeredBy).toBe("user");
+  });
+
+  it("管理者トークンがなければ 401 で、何も作らない", async () => {
+    const before = await countRows();
+    const res = await proxyCheckIn({ members: [{}] }, S.gymnasium, {});
+    expect(res.status).toBe(401);
+    expect(await countRows()).toEqual(before);
+  });
+
+  it("存在しない避難所は 404 SHELTER_NOT_FOUND で、何も作らない", async () => {
+    const before = await countRows();
+    const res = await proxyCheckIn({ members: [{}] }, MISSING_ID);
+    expect(res.status).toBe(404);
+    expect(await res.json()).toMatchObject({
+      error: { code: "SHELTER_NOT_FOUND" },
+    });
+    expect(await countRows()).toEqual(before);
+  });
+
+  it("activeな災害がなければ 409 NO_ACTIVE_DISASTER で、何も作らない", async () => {
+    await db
+      .update(disasters)
+      .set({ status: "closed", endedAt: new Date() })
+      .where(eq(disasters.id, SEED_IDS.disaster));
+    const before = await countRows();
+    const res = await proxyCheckIn({ members: [{}] });
+    expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({
+      error: { code: "NO_ACTIVE_DISASTER" },
+    });
+    expect(await countRows()).toEqual(before);
+  });
+
+  it("保存済みの careNeeds がないので、careNeedsOther だけでは 400 で、何も作らない", async () => {
+    const before = await countRows();
+    const res = await proxyCheckIn({
+      members: [{}, { careNeedsOther: "透析" }],
+    });
+    expect(res.status).toBe(400);
+    expect(await res.json()).toMatchObject({
+      error: {
+        code: "INVALID_REQUEST",
+        details: { issues: [{ path: "members.1.careNeedsOther" }] },
+      },
+    });
+    // Route の検証を通らない呼び方でも、Service が弾く
+    await expect(
+      checkinService.proxyCheckIn(S.gymnasium, [
+        {},
+        { careNeedsOther: "透析" },
+      ]),
+    ).rejects.toMatchObject({ code: "INVALID_REQUEST" });
+    expect(await countRows()).toEqual(before);
+  });
+
+  it("災害の終了は進行中の代理チェックインを待ち、そのチェックインも閉じる", async () => {
+    const operations: Promise<unknown>[] = [];
+    try {
+      await db.transaction(async (tx) => {
+        // チェックインの INSERT（避難所への外部キーの確認）を止める。
+        // 代理チェックインはその前に active な災害を FOR SHARE で読んでいる
+        await tx
+          .select()
+          .from(shelters)
+          .where(eq(shelters.id, S.gymnasium))
+          .for("update");
+        operations.push(
+          Promise.resolve(proxyCheckIn({ members: [{}, {}] })).then((res) => {
+            expect(res.status).toBe(201);
+          }),
+        );
+        await waitForBlockedQuery('insert into "checkins"%');
+        operations.push(closeDisaster(SEED_IDS.disaster));
+        await waitForBlockedQuery('update "disasters"%');
+      });
+    } finally {
+      await Promise.all(operations);
+    }
+    const [disaster] = await db
+      .select()
+      .from(disasters)
+      .where(eq(disasters.id, SEED_IDS.disaster));
+    expect(disaster?.status).toBe("closed");
+    const rows = await db
+      .select()
+      .from(checkins)
+      .where(eq(checkins.registeredBy, "admin"));
+    expect(rows).toHaveLength(2);
+    expect(
+      rows.every(
+        (r) => r.checkedOutAt?.getTime() === disaster?.endedAt?.getTime(),
+      ),
+    ).toBe(true);
+  });
+});
+
+async function waitForBlockedQuery(pattern: string) {
+  await vi.waitFor(async () => {
+    const { rows } = await db.execute(sql`
+      select pid from pg_stat_activity
+      where wait_event_type = 'Lock' and query like ${pattern}
+    `);
+    expect(rows).not.toHaveLength(0);
+  });
+}
