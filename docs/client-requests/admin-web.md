@@ -65,7 +65,24 @@
 - 入出庫履歴: `GET /api/v1/admin/shelters/:shelterId/supply-transactions`（`disasterId` / `supplyId` で絞り込み可）。
 - 在庫一覧もポーリングで更新する。
 
-## 9. 現段階で提供しないもの
+## 9. 到着予測と物資配分
+
+設計の背景は [arrival-forecast.md](../arrival-forecast.md) を参照。バックエンドで実装されるまでは `501 NOT_IMPLEMENTED` が返るため、`docs/openapi.json` のモック等で先に画面を作れる。
+
+- **到着予測（`GET /api/v1/admin/forecast/arrivals`）**:
+  - 避難所ごとに `within30Min` / `within60Min` / `within180Min`（累積）の予測到着人数を表示する。
+  - 各時間幅には `observed`（アプリの位置情報から把握できている人数）と `estimated`（カバー率で補正した推定人数）が入る。`coverage`（`rate`・`source`・`sampleSize`）と並べて表示し、**アプリ利用者からの推定値であること**が運営者に分かるようにしてほしい（例: `source === "default"` の間は「初期カバー率による推定」と示すなど）。
+  - `currentOccupancy + within180Min.estimated > capacity` となる避難所は、定員超過見込みとして警告表示できると望ましい。
+  - 個人の位置情報は返さない（個人の現在地を地図に表示する機能はない）。
+- **物資の過不足と移送の提案（`GET /api/v1/admin/forecast/supplies?days=1`）**:
+  - 想定日数 `days`（1〜14の整数、初期値 `1`）を画面上で切り替えられるようにする。
+  - 避難所ごとの物資について、現在在庫（`currentStock`）・対象人数（`targetCount`）・必要量（`required`）・過不足（`balance`、負なら不足・正なら余剰）を表示する。
+  - `transfers` に、余剰のある避難所から不足する避難所への移送の提案（`fromShelter` → `toShelter`、`supply`、`quantity`、`distanceMeters`）が返るので一覧表示する。移送を自動実行するAPIはないため、実際に物資を動かしたときは既存の配布（`out`）・入庫（`in`）で記録する。
+- **ポーリング**:
+  - 上記2つのAPIは **30秒間隔のポーリング** で更新する。
+  - activeな災害がない場合もエラーにはならず、`disasterId: null`・予測人数 `0` で返る。
+
+## 10. 現段階で提供しないもの
 
 - 避難所・物資マスタの作成/編集画面（seedで投入する。余裕があればAdmin CRUDを追加）
 - 運営者の個別アカウント・権限管理（Cognito移行後）

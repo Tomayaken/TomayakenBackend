@@ -8,7 +8,7 @@
 | [database.md](./database.md) | DB設計（テーブル定義・リレーション・トランザクション） |
 | [api.md](./api.md) | API設計（エンドポイント・認証区分・リクエスト/レスポンス・エラー形式） |
 | [gps-checkin.md](./gps-checkin.md) | GPSによる避難所検出とチェックインの流れ |
-| [arrival-forecast.md](./arrival-forecast.md) | 位置情報による到着予測と物資配分（検討中。パラメータとその理由を含む） |
+| [arrival-forecast.md](./arrival-forecast.md) | 位置情報による到着予測と物資配分（アルゴリズム・カバー率補正・パラメータとその理由） |
 | [infrastructure.md](./infrastructure.md) | 実行環境（ローカル開発・staging・本番AWS構成・デプロイ・環境変数） |
 | [development.md](./development.md) | 開発ガイド（起動・テストの書き方・スキーマやAPIを変えたときの手順・scripts・CI） |
 

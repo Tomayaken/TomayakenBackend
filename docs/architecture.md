@@ -11,6 +11,7 @@
 - GPSの現在地から近い避難所の検出
 - 避難所ごとの現在人数の管理
 - 物資の在庫管理と、入庫・配布履歴の管理
+- 位置情報にもとづく避難所の到着予測（カバー率補正を含む）と、物資の過不足・移送の提案
 - 運営者向け管理画面へのAPI提供
 
 開発時はローカル環境で完結させ、本番・デモ環境のみAWS上で動作させる。
@@ -21,9 +22,10 @@
 
 ```text
  利用者アプリ (Flutter)          管理画面 (React + Vite)
-   - GPSで近い避難所を検出         - 避難者一覧・人数
-   - チェックイン                  - 物資の入庫・配布
-   - 世帯メンバー登録              - 災害の開始・終了
+   - GPSで近い避難所を検出         - 避難者一覧・人数・代理受付
+   - チェックイン                  - 到着予測・物資配分の確認
+   - 世帯メンバー・属性登録        - 物資の入庫・配布
+   - 位置情報の定期送信            - 災害の開始・終了
           |                               |
           | Bearer <端末トークン>          | Bearer <Cognito の JWT>
           v                               v
@@ -37,8 +39,8 @@
 
 | クライアント | 利用者 | 主な役割 |
 | --- | --- | --- |
-| 利用者アプリ（Flutter） | 避難者 | GPSでの避難所検出、避難所の確認、チェックイン/アウト、世帯メンバー管理 |
-| 管理画面（React） | 避難所運営者 | 避難者の把握、物資管理、災害の開始・終了、代理チェックイン |
+| 利用者アプリ（Flutter） | 避難者 | GPSでの避難所検出、避難所の確認、チェックイン/アウト、世帯メンバー・属性管理、到着予測用の位置送信 |
+| 管理画面（React） | 避難所運営者 | 避難者の把握、受付での代理チェックイン、到着予測と物資配分の確認、物資管理、災害の開始・終了 |
 
 ## 3. 技術スタック
 
@@ -93,21 +95,24 @@ TomayakenBackend/
 │  │  └ admin/
 │  │     ├ checkins.ts
 │  │     ├ supplies.ts
-│  │     └ disasters.ts
+│  │     ├ disasters.ts
+│  │     └ forecast.ts
 │  │
 │  ├ services/
 │  │  ├ shelter-service.ts
 │  │  ├ user-service.ts
 │  │  ├ checkin-service.ts
 │  │  ├ supply-service.ts
-│  │  └ disaster-service.ts
+│  │  ├ disaster-service.ts
+│  │  └ forecast-service.ts
 │  │
 │  ├ repositories/
 │  │  ├ shelter-repository.ts
 │  │  ├ user-repository.ts
 │  │  ├ checkin-repository.ts
 │  │  ├ supply-repository.ts
-│  │  └ disaster-repository.ts
+│  │  ├ disaster-repository.ts
+│  │  └ location-repository.ts
 │  │
 │  ├ db/
 │  │  ├ client.ts
@@ -209,6 +214,7 @@ PostgreSQLとの通信を担当する。Drizzleのクエリはここへ閉じ込
 | 利用者・世帯 | [households](./database.md#households) / [users](./database.md#users) | [User / Household](./api.md#user--household) |
 | チェックイン | [checkins](./database.md#checkins) | [CheckIn](./api.md#checkin) |
 | 物資 | [supplies](./database.md#supplies) / [shelter_supplies](./database.md#shelter_supplies) / [supply_transactions](./database.md#supply_transactions) | [Supply](./api.md#supply) |
+| 到着予測・物資配分 | [user_location_points](./database.md#user_location_points) / [checkins](./database.md#checkins) / [supplies](./database.md#supplies) | [Forecast](./api.md#forecast)（詳細は [arrival-forecast.md](./arrival-forecast.md)） |
 
 ## 9. 実装優先順位
 
@@ -216,25 +222,30 @@ PostgreSQLとの通信を担当する。Drizzleのクエリはここへ閉じ込
 | --- | --- | --- |
 | 1 | DBスキーマ・seed | 避難所・物資・災害はseedで投入 |
 | 2 | Shelter | 一覧・詳細・現在人数・現在地から近い避難所 |
-| 3 | User / Household | 登録、世帯メンバー追加 |
+| 3 | User / Household | 登録、世帯メンバー追加・属性管理 |
 | 4 | Disaster | active取得、開始・終了 |
 | 5 | CheckIn | 世帯まとめてチェックイン、チェックアウト、自分の状態 |
 | 6 | Supply / SupplyTransaction | 在庫一覧、入庫・配布、履歴 |
-| 7 | 管理画面からの代理チェックイン | 優先度低 |
-| 8 | マスタ管理用のAdmin CRUD | 余裕があれば |
+| 7 | 到着予測・物資配分 | 位置情報の受信、カバー率補正つきの到着予測、物資の過不足と移送の提案 |
+| 8 | 管理画面からの代理チェックイン | アプリ非利用者の受付登録（現在人数と到着予測のカバー率・属性補完にも使用） |
+| 9 | マスタ管理用のAdmin CRUD | 余裕があれば |
 
 最小のデモでは以下まで一連で動作させる。
 
 ```text
+アプリで位置情報を送信（移動中）
+↓
+管理画面で避難所ごとの到着予測と、物資の不足・余剰・移送の提案を見る（ポーリング）
+↓
 アプリでGPSから近い避難所を検出 → 避難所名を表示
 ↓
 世帯でまとめてチェックイン
 ↓
-管理画面の避難者数が増える（ポーリング）
+管理画面の避難者数が増え、到着予測とカバー率が更新される
 ↓
-管理画面で物資を配布
+管理画面で物資を配布（または移送分を入出庫）
 ↓
-在庫数が減る
+在庫数が更新される
 ```
 
 ## 10. 発展構想
