@@ -66,6 +66,7 @@
 | PATCH | `/me/household/members/:userId` | 世帯メンバーの名前・属性を編集 | App |
 | DELETE | `/me/household/members/:userId` | 端末を持たない家族を世帯から外す | App |
 | GET | `/me/checkins` | 世帯メンバー全員の現在のチェックイン状態 | App |
+| POST | `/me/locations` | 到着予測用の位置情報を送信（複数件まとめて可） | App |
 | POST | `/shelters/:shelterId/checkins` | チェックイン（世帯まとめて可） | App |
 | POST | `/checkins/:checkinId/checkout` | チェックアウト（世帯メンバー分も可） | App |
 
@@ -83,6 +84,8 @@
 | GET | `/admin/disasters` | 災害一覧（過去分を含む） | Admin |
 | POST | `/admin/disasters` | 災害を開始 | Admin |
 | POST | `/admin/disasters/:disasterId/close` | 災害を終了 | Admin |
+| GET | `/admin/forecast/arrivals` | 避難所ごとの到着予測人数（カバー率補正つき） | Admin |
+| GET | `/admin/forecast/supplies` | 到着予測にもとづく物資の過不足と移送の提案 | Admin |
 
 以下、パスは `/api/v1` を省略する。
 
@@ -179,7 +182,7 @@ Request: `{ "name": "2026年11月 ○○地震" }`
 
 ### `POST /admin/disasters/:disasterId/close`
 
-災害を終了し、滞在中のチェックインをすべてチェックアウトする。
+災害を終了し、滞在中のチェックインをすべてチェックアウトして、到着予測用の位置履歴を全削除する。
 
 エラー: `DISASTER_NOT_FOUND` (404), `DISASTER_ALREADY_CLOSED` (409)
 
@@ -581,6 +584,160 @@ Response: 更新後の在庫（`{ id, name, unit, quantity }`）
   ]
 }
 ```
+
+---
+
+## Forecast
+
+アルゴリズム・カバー率補正・属性補完の詳細は [arrival-forecast.md](./arrival-forecast.md) を参照。
+
+### `POST /me/locations`
+
+到着予測に使う位置情報を送信する。通信が途切れたときの再送に対応できるよう、複数の点をまとめて受け取る。
+
+Request:
+
+```json
+{
+  "points": [
+    {
+      "latitude": 35.6815,
+      "longitude": 139.7665,
+      "accuracy": 12.5,
+      "speed": 1.1,
+      "heading": 42.0,
+      "isMocked": false,
+      "recordedAt": "2026-11-03T13:20:00+09:00"
+    }
+  ],
+  "declaredShelterId": "0193..."
+}
+```
+
+- `points`: 1〜100件（必須）
+  - `latitude`（-90〜90）、`longitude`（-180〜180）、`accuracy`（0以上の水平精度m）、`recordedAt`（端末で測位した日時）は必須
+  - `speed`（0以上の速さm/s）、`heading`（0以上360未満の進行方向）、`isMocked`（偽装された位置か、省略時は `false`）は任意
+- `declaredShelterId`: 利用者がアプリで行き先として選んだ避難所のID（任意。`null` または省略時は申告なし）。保存される位置の行に紐づけ、最新の有効点に値があれば向きによる推定より優先する。
+- activeな災害がない場合、または本人がすでにいずれかの避難所にチェックイン中（滞在中）の場合は、点を保存せず `{ "tracking": false, "acceptedCount": 0 }` を `200` で返す。アプリはこれを受け取ったら定期送信を止める。
+- 保存対象外の点（`accuracy > 100`、`isMocked: true`、`recordedAt` が未来または60分より前）は捨て、実際に保存した件数を `acceptedCount` に返す。
+- 受信時に、その利用者の60分より古い位置履歴を削除する。
+
+Response:
+
+```json
+{
+  "tracking": true,
+  "acceptedCount": 1
+}
+```
+
+エラー: `INVALID_REQUEST` (400), `UNAUTHORIZED` (401), `SHELTER_NOT_FOUND` (404, 存在しない `declaredShelterId`)
+
+### `GET /admin/forecast/arrivals`
+
+避難所ごとの30分 / 60分 / 180分以内の到着予測人数と、適用したカバー率を返す。個人の位置は返さない。
+
+```json
+{
+  "disasterId": "0193...",
+  "calculatedAt": "2026-11-03T13:30:00+09:00",
+  "items": [
+    {
+      "shelter": {
+        "id": "0193...",
+        "name": "第一小学校",
+        "capacity": 500,
+        "currentOccupancy": 132,
+        "isOverCapacity": false
+      },
+      "coverage": {
+        "rate": 0.5,
+        "source": "shelter",
+        "sampleSize": 24
+      },
+      "within30Min": { "observed": 6, "estimated": 12 },
+      "within60Min": { "observed": 11, "estimated": 22 },
+      "within180Min": { "observed": 15, "estimated": 30 },
+      "byMethod": {
+        "nearby": 2,
+        "declared": 0,
+        "heading": 10,
+        "osHeading": 0,
+        "paused": 3
+      }
+    }
+  ]
+}
+```
+
+- `observed`: アプリの位置情報から把握できている未チェックインの世帯人数（補正前）。
+- `estimated`: カバー率で割り戻した推定人数（`observed === 0` なら `0`、それ以外は `ceil(observed / coverage.rate)`）。
+- 時間幅は累積（30分以内の人数は60分・180分以内にも含む）。`byMethod` は180分以内の `observed` の判定方法別内訳。
+- `coverage.source`: `"shelter"`（その避難所の実測）/ `"overall"`（災害全体の実測）/ `"default"`（初期値 `0.5`）。`sampleSize` はそのカバー率の分母となったチェックイン人数（`"default"` のときはその避難所の累計チェックイン人数）。
+- activeな災害がない場合はエラーにせず、`disasterId: null` で全避難所の予測人数を `0`（`coverage: { rate: 0.5, source: "default", sampleSize: 0 }`）として返す。
+
+エラー: `UNAUTHORIZED` (401)
+
+### `GET /admin/forecast/supplies?days=1`
+
+現在人数と180分以内の補正後予測到着人数をもとに、避難所ごとの物資の過不足と、余剰避難所から不足避難所への移送の提案を返す。
+
+| Query | 必須 | 説明 |
+| --- | --- | --- |
+| `days` | | 想定日数（1〜14の整数、省略時は1） |
+
+```json
+{
+  "disasterId": "0193...",
+  "calculatedAt": "2026-11-03T13:30:00+09:00",
+  "days": 1,
+  "shelters": [
+    {
+      "shelter": {
+        "id": "0193...",
+        "name": "第一小学校",
+        "capacity": 500,
+        "currentOccupancy": 132,
+        "isOverCapacity": false
+      },
+      "forecastArrivals": 30,
+      "supplies": [
+        {
+          "supply": {
+            "id": "0193...",
+            "name": "水",
+            "unit": "bottle",
+            "consumptionType": "daily",
+            "quantityPerPerson": 3
+          },
+          "targetCount": 162,
+          "currentStock": 400,
+          "required": 486,
+          "balance": -86
+        }
+      ]
+    }
+  ],
+  "transfers": [
+    {
+      "supply": { "id": "0193...", "name": "水", "unit": "bottle" },
+      "fromShelter": { "id": "0193...", "name": "市民体育館" },
+      "toShelter": { "id": "0193...", "name": "第一小学校" },
+      "quantity": 86,
+      "distanceMeters": 5820
+    }
+  ]
+}
+```
+
+- `forecastArrivals`: その避難所の `within180Min.estimated`（180分以内の補正後予測到着人数）。
+- `targetCount`: その物資の対象人数。全員対象の物資では `currentOccupancy + forecastArrivals`、対象属性（年齢区分・性別・配慮項目）が指定された物資では属性補完後の人数を `ceil` で切り上げた整数。
+- `required`: `consumptionType` が `"daily"` なら `ceil(targetCount × quantityPerPerson × days)`、`"per_person"` なら `ceil(targetCount × quantityPerPerson)`。
+- `balance`: `currentStock - required`（正なら余剰、負なら不足）。
+- `transfers`: 不足量が大きい避難所から順に、直線距離が近い余剰避難所から引き当てた移送の提案。`distanceMeters` は避難所間の直線距離（m、四捨五入）。実際の移送は既存の入庫・配布APIで行う。
+- activeな災害がない場合はエラーにせず、`disasterId: null`・`forecastArrivals: 0`（`currentOccupancy: 0`）として現在在庫を返す。
+
+エラー: `INVALID_REQUEST` (400), `UNAUTHORIZED` (401)
 
 ---
 

@@ -19,6 +19,7 @@
 | users | checkins | `checkins.user_id` |
 | users | user_location_points | `user_location_points.user_id` |
 | shelters | checkins | `checkins.shelter_id` |
+| shelters | user_location_points | `user_location_points.declared_shelter_id`（NULL可） |
 | shelters | shelter_supplies | `shelter_supplies.shelter_id` |
 | shelters | supply_transactions | `supply_transactions.shelter_id` |
 | supplies | shelter_supplies | `shelter_supplies.supply_id` |
@@ -42,7 +43,7 @@
 | created_at | timestamptz | NOT NULL | |
 
 - 部分ユニークインデックス: `UNIQUE (status) WHERE status = 'active'`（activeは1件まで）
-- 終了時は滞在中のチェックインをすべて `ended_at` でチェックアウトする（[トランザクション](#災害の終了)）。
+- 終了時は滞在中のチェックインをすべて `ended_at` でチェックアウトし、`user_location_points` を全削除する（[トランザクション](#災害の終了)）。
 
 ## shelters
 
@@ -109,11 +110,14 @@
 | shelter_id | uuid | FK → shelters.id, NOT NULL | |
 | checked_in_at | timestamptz | NOT NULL | |
 | checked_out_at | timestamptz | NULL可 | NULLのレコードを現在の滞在として扱う |
+| was_forecasted | boolean | NOT NULL, 既定 false | チェックイン時点でその避難所の到着予測（180分以内）に入っていたか |
+| registered_by | text | NOT NULL, `user` / `admin`, 既定 `user` | 利用者アプリからの登録か、管理画面での受付代理登録か |
 | created_at | timestamptz | NOT NULL | |
 
 - 部分ユニークインデックス: `UNIQUE (user_id) WHERE checked_out_at IS NULL`
   - 同時に複数の避難所へ滞在できないようにする制約を、DBにも持たせる。検証はServiceで行うのが基本で、このインデックスはServiceの検証が漏れたときに重複を防ぐ。
 - インデックス: `(shelter_id) WHERE checked_out_at IS NULL`（現在人数の集計用）
+- `was_forecasted` と `registered_by` は、到着予測のカバー率と未把握分の属性比率の算出に使う（[arrival-forecast.md](./arrival-forecast.md#4-カバー率による補正)）。
 
 ## supplies
 
@@ -126,20 +130,25 @@
 | unit | text | NOT NULL | 単位 |
 | consumption_type | text | NOT NULL, `daily` / `per_person`, デフォルト `daily` | 必要量の数え方（下記） |
 | quantity_per_person | double precision | NOT NULL, >= 0, デフォルト 0 | 1人あたりの必要量 |
+| target_age_groups | text[] | NULL可、値は `infant` / `child` / `adult` / `elderly` | 対象とする年齢区分 |
+| target_genders | text[] | NULL可、値は `male` / `female` / `other` | 対象とする性別 |
+| target_care_needs | text[] | NULL可、値は api.md の配慮の種類 | 対象とする配慮の種類 |
 | created_at | timestamptz | NOT NULL | |
 
 - `daily`: 1人1日あたり `quantity_per_person` を消費する（水・食料など）。
 - `per_person`: 1人あたり `quantity_per_person` あればよく、日数では増えない（毛布など）。
-- 到着予測にもとづく必要量の計算に使う（[arrival-forecast.md](./arrival-forecast.md)）。
+- 対象属性（`target_age_groups`・`target_genders`・`target_care_needs`）がすべて未指定（NULLまたは空配列）なら全員を対象とし、1つでも指定があればいずれかの条件に当てはまる人（OR条件）を対象として数える。
+- 到着予測にもとづく必要量の計算に使う（[arrival-forecast.md](./arrival-forecast.md#5-物資の必要量属性補完移送の提案)）。
 
 データの例は次のとおり（必要量はデモ用の仮の値）。
 
-| name | unit | consumption_type | quantity_per_person |
-| --- | --- | --- | --- |
-| 水 | bottle | daily | 3 |
-| 毛布 | piece | per_person | 1 |
-| 非常食 | meal | daily | 3 |
-| 簡易トイレ | piece | daily | 5 |
+| name | unit | consumption_type | quantity_per_person | 対象属性の例 |
+| --- | --- | --- | --- | --- |
+| 水 | bottle | daily | 3 | （全員） |
+| 毛布 | piece | per_person | 1 | （全員） |
+| 非常食 | meal | daily | 3 | （全員） |
+| 簡易トイレ | piece | daily | 5 | （全員） |
+| 乳児用ミルク | meal | daily | 6 | `target_age_groups: ['infant']` |
 
 ## shelter_supplies
 
@@ -181,12 +190,13 @@
 
 ## user_location_points
 
-到着予測に使う位置の履歴（[arrival-forecast.md](./arrival-forecast.md)）。直近の一定時間（60分の案）だけ保持する。
+到着予測に使う位置の履歴（[arrival-forecast.md](./arrival-forecast.md)）。直近60分だけ保持する。
 
 | カラム | 型 | 制約 | 説明 |
 | --- | --- | --- | --- |
 | id | uuid | PK | |
 | user_id | uuid | FK → users.id, NOT NULL | 位置を送った利用者 |
+| declared_shelter_id | uuid | FK → shelters.id, NULL可 | 利用者アプリで行き先として申告された避難所 |
 | latitude | double precision | NOT NULL, -90〜90 | |
 | longitude | double precision | NOT NULL, -180〜180 | |
 | accuracy | double precision | NOT NULL, >= 0 | 水平精度（m） |
@@ -196,8 +206,8 @@
 | received_at | timestamptz | NOT NULL | サーバーが受信した時刻 |
 
 - インデックス: `(user_id, recorded_at)`
-- 偽装された位置（`isMocked`）と精度の悪い点は、受信時に捨てて保存しない。
-- 受信時に、そのユーザーの保持期間より古い点を削除する。災害終了時はすべて削除する。
+- 偽装された位置（`isMocked`）と精度の悪い点（`accuracy > 100`）、未来または60分より前の点は、受信時に捨てて保存しない。
+- 受信時に、そのユーザーの保持期間（60分）より古い点を削除する。災害終了時はすべて削除する。
 
 ## トランザクション
 
@@ -235,6 +245,7 @@ BEGIN
   disasters UPDATE status = 'closed', ended_at = now()
   checkins UPDATE checked_out_at = ended_at
     WHERE disaster_id = :id AND checked_out_at IS NULL
+  user_location_points DELETE
 COMMIT
 ```
 

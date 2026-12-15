@@ -49,7 +49,7 @@
 - サーバーは距離の上限を設けない。どこまでを「近くにある」とみなして「○○が近くにあります」と表示するかは、端末の測位精度（accuracy）も見てアプリ側で決めてよい。
 - いちばん近い避難所だけでなく候補を並べ、利用者が選べるようにする（避難所どうしが近い場合や、屋内でGPSがずれる場合に備える）。
 - **近くにいるだけでチェックインしないこと。** 必ず利用者がボタンを押してチェックインする。
-- 必要な権限: 位置情報（iOS: `NSLocationWhenInUseUsageDescription`、Android: `ACCESS_FINE_LOCATION`）。避難所の検出だけなら使用中の権限で足りる。到着予測のためのバックグラウンド取得は [arrival-forecast.md](../arrival-forecast.md) を参照。
+- 必要な権限: 位置情報（iOS: `NSLocationWhenInUseUsageDescription`、Android: `ACCESS_FINE_LOCATION`）。避難所の検出とフォアグラウンドでの位置送信は使用中の権限で足りる。バックグラウンド送信まで行う場合は [9. 到着予測のための位置情報送信](#9-到着予測のための位置情報送信) を参照。
 
 ## 6. 避難所一覧からの選択（現在地が取れない場合）
 
@@ -73,6 +73,25 @@
 - チェックアウトは `POST /api/v1/checkins/:checkinId/checkout`。世帯全員をチェックアウトする場合は人数分呼ぶ。
 - 災害が終了すると、サーバー側で全員自動的にチェックアウトされる。
 
-## 9. 物資情報（任意）
+## 9. 到着予測のための位置情報送信
+
+設計の背景は [arrival-forecast.md](../arrival-forecast.md) を参照。
+
+- **送信する条件**:
+  - activeな災害があり（`GET /api/v1/disasters/active` の `disaster` が非 `null`）、本人が未チェックインで、かつ利用者がアプリ上で位置情報の送信に**明示的に同意（ON）**している間だけ送信する。
+- **送信間隔とAPI**:
+  - 目安 **2分おき** に測位し、`POST /api/v1/me/locations` で送信する。
+  - body: `{ "points": [{ "latitude", "longitude", "accuracy", "speed"?, "heading"?, "isMocked"?, "recordedAt" }], "declaredShelterId"?: string | null }`
+  - `recordedAt` には送信時刻ではなく、**端末で測位した時刻**（ISO 8601、オフセット付き）を入れる。`speed`（m/s）・`heading`（0以上360未満）・`isMocked` はOSから有効な値が取れたときだけ付ける。
+  - 通信が途切れて送れなかった点は端末に一時保持し、通信復帰時に `points`（1回あたり最大100件）へまとめて再送してよい（60分より古い点はサーバー側で破棄されるため送らなくてよい）。
+- **行き先の申告（任意・優先度低）**:
+  - アプリ側で「この避難所に向かう」を選ぶUIを用意する場合は、`declaredShelterId` に避難所IDを入れて送る（取り消した場合は `null` または省略）。未実装なら省略のままでよい。
+- **送信の停止**:
+  - 本人がチェックインしたとき、またはレスポンスで `{ "tracking": false }` が返ったとき（災害終了・チェックイン済み）は定期送信を止める。
+- **フォアグラウンド / バックグラウンド**:
+  - **最低限、アプリを開いている間（フォアグラウンド）の定期送信を必須**とする。
+  - 余裕があればバックグラウンドでの継続取得（iOS: `NSLocationAlwaysAndWhenInUseUsageDescription` と Background Modes、Android: `ACCESS_BACKGROUND_LOCATION` と Foreground Service）にも対応してほしい。
+
+## 10. 物資情報（任意）
 
 - `GET /api/v1/shelters/:shelterId/supplies` で避難所の在庫を表示できる（認証不要）。表示するかはアプリ側の判断でよい。
