@@ -1,25 +1,29 @@
 # 管理画面（React）への依頼事項
 
-バックエンドの設計に合わせて、運営者向け管理画面で実装してほしいことをまとめる。API仕様の詳細は `GET /api/v1/openapi.json` を正とし、概要は [api.md](../api.md) を参照。
+バックエンドの設計に合わせて、運営者向け管理画面で実装してほしいことをまとめる。API仕様の詳細は OpenAPI（`docs/openapi.json`。サーバー起動中は `/api/v1/docs` でも見られる）を正とし、概要は [api.md](../api.md) を参照。
 
 ## 1. 技術・接続
 
 - React + Vite。本番は S3 + CloudFront に配置する。
 - API の Base URL は環境変数（例: `VITE_API_BASE_URL`）で切り替える。
-- OpenAPI から型を生成して使うことを推奨（例: `openapi-typescript` + `openapi-fetch`）。
+- OpenAPI（リポジトリの `docs/openapi.json`）から型を生成して使うことを推奨（例: `openapi-typescript` + `openapi-fetch`）。
+- サーバーの実装を待たずに開発できるよう、`docs/openapi.json` からモックサーバーを立てられる（例: `npx @stoplight/prism-cli mock docs/openapi.json`）。
 - 本番のOriginはバックエンドの `CORS_ORIGIN` に登録する必要があるため、CloudFrontのドメインが決まったら共有してほしい。
 - エラーレスポンスは `{ "error": { "code", "message", "details" } }`。画面の文言は `code` から決める（[エラーコード一覧](../api.md#エラー形式)）。
 
-## 2. 管理者認証（簡易）
+## 2. 管理者認証（Cognito）
 
-- `/api/v1/admin/*` には `Authorization: Bearer <ADMIN_TOKEN>` が必要。
-- ログイン画面でトークンを入力させ、`localStorage` 等に保持して全管理者APIに付与する。
-- `401 UNAUTHORIZED` が返ったらトークン入力画面に戻す。
-- 将来 Cognito に移行する予定なので、トークンの付与はAPIクライアントの共通処理にまとめてほしい。
+- `/api/v1/admin/*` には `Authorization: Bearer <アクセストークン>` が必要。運営者は Cognito のユーザープールのアカウントでログインする（アカウントはメンテナーが作る。自分では登録できない）。
+- ログイン画面でユーザー名とパスワードを入力させ、Cognito でログインする（例: `amazon-cognito-identity-js` や AWS Amplify の Auth。SRP 認証を使う）。ユーザープール ID とクライアント ID は環境変数で渡す（値は [infrastructure.md](../infrastructure.md#管理者の認証cognito) の `TomayakenAuth` の出力）。
+- 送るのは **アクセストークン**。ID トークンでは `401` になる。
+- アクセストークンの有効期限は 1 時間。リフレッシュトークン（7 日）で取り直す。
+- `401 UNAUTHORIZED` が返ったらログイン画面に戻す。本番では API Gateway が返す 401 にも CORS のヘッダーが付くので、ブラウザから読める。
+- トークンの付与はAPIクライアントの共通処理にまとめてほしい。
+- ローカルのバックエンドにつなぐときは、`npm run admin:token`（バックエンドのリポジトリ）で作ったトークンを使える（[development.md](../development.md#管理者apiを呼ぶ)）。
 
 ## 3. 運営者名
 
-- 運営者名を入力する欄を用意し、`localStorage` に保持する（トークン入力と同じ画面でよい）。
+- 運営者名を入力する欄を用意し、`localStorage` に保持する（ログインと同じ画面でよい）。
 - 物資の入庫・配布時に `operatorName` として送る（任意項目）。
 
 ## 4. 災害の管理
@@ -41,6 +45,8 @@
 
 - `GET /api/v1/admin/shelters/:shelterId/checkins?status=active` で滞在中の避難者を表示する。
 - `user.householdId` で世帯ごとにグルーピング表示できると望ましい。
+- `user` に属性（年齢区分・性別・必要な配慮）が入る。未入力は `null`。
+- 避難所ごとの属性別の人数は `GET /api/v1/admin/shelters/:shelterId/checkins/summary` で取得する。個人情報を含まない集計値で、滞在者がいない場合は各項目が0になる。
 - 代理チェックアウト: `POST /api/v1/admin/checkins/:checkinId/checkout`。
 
 ## 7. 代理チェックイン（優先度低）
@@ -61,5 +67,5 @@
 
 ## 9. 現段階で提供しないもの
 
-- 避難所・Beacon・物資マスタの作成/編集画面（seedで投入する。余裕があればAdmin CRUDを追加）
+- 避難所・物資マスタの作成/編集画面（seedで投入する。余裕があればAdmin CRUDを追加）
 - 運営者の個別アカウント・権限管理（Cognito移行後）

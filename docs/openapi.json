@@ -1,0 +1,3014 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "避難所DX API",
+    "version": "0.1.0",
+    "description": "避難所DX バックエンドのAPI仕様。設計の背景は docs/api.md を参照。\n\n- 利用者API: 登録（PUT /users/{userId}）のときに受け取った端末トークンを `Authorization: Bearer <deviceToken>` で付ける。\n- 管理者API（/api/v1/admin/*）: 運営者が Cognito でログインして受け取ったアクセストークン（JWT）を `Authorization: Bearer <token>` で付ける。ID トークンは使えない。\n- エラーは `{ error: { code, message, details? } }`。画面の文言は code から決める。\n- まだ実装していないエンドポイントは 501 NOT_IMPLEMENTED を返す。"
+  },
+  "servers": [
+    {
+      "url": "http://localhost:3000",
+      "description": "ローカル"
+    }
+  ],
+  "components": {
+    "securitySchemes": {
+      "UserToken": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "利用者の端末トークン。PUT /users/{userId} で登録したときに1回だけ返す"
+      },
+      "AdminToken": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "JWT",
+        "description": "運営者の Cognito のアクセストークン（JWT）。ローカル開発では npm run admin:token で作る"
+      }
+    },
+    "schemas": {
+      "ShelterItems": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Shelter"
+            }
+          }
+        },
+        "required": [
+          "items"
+        ]
+      },
+      "Shelter": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "example": "01a19fe0-339a-77ad-8adf-2fd52c8110fa"
+          },
+          "name": {
+            "type": "string",
+            "example": "第一小学校"
+          },
+          "address": {
+            "type": "string",
+            "nullable": true,
+            "example": "○○市中央1-1-1"
+          },
+          "capacity": {
+            "type": "integer",
+            "example": 500
+          },
+          "currentOccupancy": {
+            "type": "integer",
+            "description": "滞在中（チェックアウトしていない）のチェックイン数",
+            "example": 132
+          },
+          "isOverCapacity": {
+            "type": "boolean",
+            "description": "currentOccupancy > capacity。満員でもチェックインは拒否しない",
+            "example": false
+          },
+          "latitude": {
+            "type": "number",
+            "example": 35.6812
+          },
+          "longitude": {
+            "type": "number",
+            "example": 139.7671
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "address",
+          "capacity",
+          "currentOccupancy",
+          "isOverCapacity",
+          "latitude",
+          "longitude"
+        ]
+      },
+      "ErrorResponse": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string",
+                "enum": [
+                  "INVALID_REQUEST",
+                  "UNAUTHORIZED",
+                  "FORBIDDEN",
+                  "NOT_FOUND",
+                  "USER_NOT_FOUND",
+                  "SHELTER_NOT_FOUND",
+                  "CHECKIN_NOT_FOUND",
+                  "SUPPLY_NOT_FOUND",
+                  "DISASTER_NOT_FOUND",
+                  "ALREADY_CHECKED_IN",
+                  "NOT_CHECKED_IN",
+                  "MEMBER_CHECKED_IN",
+                  "INSUFFICIENT_SUPPLY",
+                  "NO_ACTIVE_DISASTER",
+                  "DISASTER_ALREADY_ACTIVE",
+                  "DISASTER_ALREADY_CLOSED",
+                  "INTERNAL_ERROR",
+                  "NOT_IMPLEMENTED"
+                ]
+              },
+              "message": {
+                "type": "string",
+                "description": "開発者向けの説明。画面表示の文言はクライアントが code から決める"
+              },
+              "details": {
+                "type": "object",
+                "additionalProperties": true,
+                "description": "エラーの補足情報。内容はエラーコードごとに異なる"
+              }
+            },
+            "required": [
+              "code",
+              "message"
+            ]
+          }
+        },
+        "required": [
+          "error"
+        ]
+      },
+      "NearbyShelterItems": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NearbyShelter"
+            }
+          }
+        },
+        "required": [
+          "items"
+        ]
+      },
+      "NearbyShelter": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ShelterSummary"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "latitude": {
+                "type": "number",
+                "example": 35.6812
+              },
+              "longitude": {
+                "type": "number",
+                "example": 139.7671
+              },
+              "distanceMeters": {
+                "type": "integer",
+                "description": "現在地から避難所までの直線距離（m、四捨五入）",
+                "example": 72
+              }
+            },
+            "required": [
+              "latitude",
+              "longitude",
+              "distanceMeters"
+            ]
+          }
+        ]
+      },
+      "ShelterSummary": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "example": "01a19fe0-339a-77ad-8adf-2fd52c8110fa"
+          },
+          "name": {
+            "type": "string",
+            "example": "第一小学校"
+          },
+          "capacity": {
+            "type": "integer",
+            "example": 500
+          },
+          "currentOccupancy": {
+            "type": "integer",
+            "description": "滞在中（チェックアウトしていない）のチェックイン数",
+            "example": 132
+          },
+          "isOverCapacity": {
+            "type": "boolean",
+            "description": "currentOccupancy > capacity。満員でもチェックインは拒否しない",
+            "example": false
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "capacity",
+          "currentOccupancy",
+          "isOverCapacity"
+        ]
+      },
+      "ActiveDisasterResponse": {
+        "type": "object",
+        "properties": {
+          "disaster": {
+            "$ref": "#/components/schemas/Disaster"
+          }
+        },
+        "required": [
+          "disaster"
+        ]
+      },
+      "Disaster": {
+        "type": "object",
+        "nullable": true,
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "example": "01a19fe0-339a-77ad-8adf-2fd52c8110fa"
+          },
+          "name": {
+            "type": "string",
+            "example": "2026年11月 ○○地震"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "active",
+              "closed"
+            ]
+          },
+          "startedAt": {
+            "type": "string",
+            "format": "date-time",
+            "example": "2026-11-03T13:30:00+09:00"
+          },
+          "endedAt": {
+            "type": "string",
+            "nullable": true,
+            "format": "date-time",
+            "example": "2026-11-03T13:30:00+09:00"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "status",
+          "startedAt",
+          "endedAt"
+        ]
+      },
+      "ShelterSupplyItems": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ShelterSupply"
+            }
+          }
+        },
+        "required": [
+          "items"
+        ]
+      },
+      "ShelterSupply": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/SupplyRef"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "quantity": {
+                "type": "integer",
+                "example": 120
+              }
+            },
+            "required": [
+              "quantity"
+            ]
+          }
+        ]
+      },
+      "SupplyRef": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "example": "01a19fe0-339a-77ad-8adf-2fd52c8110fa"
+          },
+          "name": {
+            "type": "string",
+            "example": "水"
+          },
+          "unit": {
+            "type": "string",
+            "example": "bottle"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "unit"
+        ]
+      },
+      "User": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "example": "01a19fe0-339a-77ad-8adf-2fd52c8110fa"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100,
+            "example": "山田太郎"
+          },
+          "householdId": {
+            "type": "string",
+            "format": "uuid",
+            "example": "01a19fe0-339a-77ad-8adf-2fd52c8110fa"
+          },
+          "gender": {
+            "type": "string",
+            "nullable": true,
+            "enum": [
+              "male",
+              "female",
+              "other",
+              "unanswered",
+              null
+            ],
+            "description": "性別。unanswered は本人が回答しないことを選んだ場合。まだ入力していない場合は null",
+            "example": "female"
+          },
+          "birthYearMonth": {
+            "type": "string",
+            "nullable": true,
+            "pattern": "^\\d{4}-(0[1-9]|1[0-2])$",
+            "description": "生まれた年月（YYYY-MM）。日は持たない。年齢区分は保存せず、この値から計算する（事前登録から災害までの間に区分が変わるため）",
+            "example": "2024-05"
+          },
+          "careNeeds": {
+            "type": "array",
+            "nullable": true,
+            "items": {
+              "type": "string",
+              "enum": [
+                "mobility",
+                "nursing_care",
+                "pregnancy",
+                "food_allergy",
+                "medical",
+                "visual",
+                "hearing",
+                "other"
+              ],
+              "description": "必要な配慮の種類。\n- mobility: 歩行が困難・車いす\n- nursing_care: 介護が必要\n- pregnancy: 妊娠中\n- food_allergy: 食物アレルギー\n- medical: 常用薬・医療機器（透析、在宅酸素など）\n- visual: 目が不自由\n- hearing: 耳が不自由\n- other: その他（careNeedsOther に内容を書く）\n\n乳幼児・高齢者は birthYearMonth から分かるので、ここには含めない。"
+            },
+            "description": "必要な配慮の種類（複数選択）。空の配列は「配慮は不要」、null は未入力",
+            "example": [
+              "mobility",
+              "food_allergy"
+            ]
+          },
+          "careNeedsOther": {
+            "type": "string",
+            "nullable": true,
+            "minLength": 1,
+            "maxLength": 100,
+            "description": "careNeeds に other を選んだときの内容。other を選んでいなければ入力できない（INVALID_REQUEST）。\n選択肢で答えられる内容を自由記述に書かせないため、自由記述はここだけにする。\n健康に関する情報が入りうるので、本人の世帯と管理者 API にしか返さない。",
+            "example": "ペースメーカーを使用"
+          },
+          "ageGroup": {
+            "type": "string",
+            "nullable": true,
+            "enum": [
+              "infant",
+              "child",
+              "adult",
+              "elderly",
+              null
+            ],
+            "description": "年齢区分。birthYearMonth から、リクエスト時点の日本時間の年月で計算する（読み取り専用）。\n- infant: 0〜2歳\n- child: 3〜12歳\n- adult: 13〜64歳\n- elderly: 65歳以上\n\n年齢は月単位で数える（生まれた月を迎えたら1つ上がる）。birthYearMonth が null なら null。",
+            "example": "infant"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "householdId",
+          "gender",
+          "birthYearMonth",
+          "careNeeds",
+          "careNeedsOther",
+          "ageGroup"
+        ]
+      },
+      "RegisteredUser": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/User"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "deviceToken": {
+                "type": "string",
+                "description": "端末トークン。利用者APIを呼ぶときに `Authorization: Bearer <deviceToken>` で送る。\n返すのは登録したときの1回だけで、サーバーには残らない（ハッシュだけを持つ）。\nなくすと同じIDでは利用者APIを使えなくなるので、端末の安全な保存場所（Keychain / Keystore）に保存する。",
+                "example": "q3Jv8XlZ0n6m1c3o0wQe8yGxVJ8m0T1vW2s5p7r9k4A"
+              }
+            },
+            "required": [
+              "deviceToken"
+            ]
+          }
+        ]
+      },
+      "PutUserRequest": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/MemberAttributesInput"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100,
+                "example": "山田太郎"
+              }
+            },
+            "required": [
+              "name"
+            ]
+          }
+        ],
+        "description": "name は必須。属性は任意で、省略した項目は変えない"
+      },
+      "MemberAttributesInput": {
+        "type": "object",
+        "properties": {
+          "gender": {
+            "type": "string",
+            "nullable": true,
+            "enum": [
+              "male",
+              "female",
+              "other",
+              "unanswered",
+              null
+            ],
+            "description": "性別。unanswered は本人が回答しないことを選んだ場合。まだ入力していない場合は null",
+            "example": "female"
+          },
+          "birthYearMonth": {
+            "type": "string",
+            "nullable": true,
+            "pattern": "^\\d{4}-(0[1-9]|1[0-2])$",
+            "description": "生まれた年月（YYYY-MM）。日は持たない。年齢区分は保存せず、この値から計算する（事前登録から災害までの間に区分が変わるため）",
+            "example": "2024-05"
+          },
+          "careNeeds": {
+            "type": "array",
+            "nullable": true,
+            "items": {
+              "type": "string",
+              "enum": [
+                "mobility",
+                "nursing_care",
+                "pregnancy",
+                "food_allergy",
+                "medical",
+                "visual",
+                "hearing",
+                "other"
+              ],
+              "description": "必要な配慮の種類。\n- mobility: 歩行が困難・車いす\n- nursing_care: 介護が必要\n- pregnancy: 妊娠中\n- food_allergy: 食物アレルギー\n- medical: 常用薬・医療機器（透析、在宅酸素など）\n- visual: 目が不自由\n- hearing: 耳が不自由\n- other: その他（careNeedsOther に内容を書く）\n\n乳幼児・高齢者は birthYearMonth から分かるので、ここには含めない。"
+            },
+            "description": "必要な配慮の種類（複数選択）。空の配列は「配慮は不要」、null は未入力",
+            "example": [
+              "mobility",
+              "food_allergy"
+            ]
+          },
+          "careNeedsOther": {
+            "type": "string",
+            "nullable": true,
+            "minLength": 1,
+            "maxLength": 100,
+            "description": "careNeeds に other を選んだときの内容。other を選んでいなければ入力できない（INVALID_REQUEST）。\n選択肢で答えられる内容を自由記述に書かせないため、自由記述はここだけにする。\n健康に関する情報が入りうるので、本人の世帯と管理者 API にしか返さない。",
+            "example": "ペースメーカーを使用"
+          }
+        },
+        "description": "属性の入力。すべて任意。省略した項目は変えず、null を送るとその項目を消す。\n- careNeeds と careNeedsOther を同じリクエストで送るとき、careNeeds に other がなければ careNeedsOther は送れない（INVALID_REQUEST）。\n- careNeeds だけを送り、other が含まれていなければ、保存済みの careNeedsOther は消える。\n- careNeedsOther に文字列だけを送るときは、保存済みの careNeeds に other が含まれている必要がある。"
+      },
+      "Household": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "example": "01a19fe0-339a-77ad-8adf-2fd52c8110fa"
+          },
+          "members": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HouseholdMember"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "members"
+        ]
+      },
+      "HouseholdMember": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/UserRef"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "hasDevice": {
+                "type": "boolean",
+                "description": "アプリから自分で登録した利用者（端末を持つ本人）なら true。false の家族だけを世帯から外せる"
+              },
+              "gender": {
+                "type": "string",
+                "nullable": true,
+                "enum": [
+                  "male",
+                  "female",
+                  "other",
+                  "unanswered",
+                  null
+                ],
+                "description": "性別。unanswered は本人が回答しないことを選んだ場合。まだ入力していない場合は null",
+                "example": "female"
+              },
+              "birthYearMonth": {
+                "type": "string",
+                "nullable": true,
+                "pattern": "^\\d{4}-(0[1-9]|1[0-2])$",
+                "description": "生まれた年月（YYYY-MM）。日は持たない。年齢区分は保存せず、この値から計算する（事前登録から災害までの間に区分が変わるため）",
+                "example": "2024-05"
+              },
+              "careNeeds": {
+                "type": "array",
+                "nullable": true,
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "mobility",
+                    "nursing_care",
+                    "pregnancy",
+                    "food_allergy",
+                    "medical",
+                    "visual",
+                    "hearing",
+                    "other"
+                  ],
+                  "description": "必要な配慮の種類。\n- mobility: 歩行が困難・車いす\n- nursing_care: 介護が必要\n- pregnancy: 妊娠中\n- food_allergy: 食物アレルギー\n- medical: 常用薬・医療機器（透析、在宅酸素など）\n- visual: 目が不自由\n- hearing: 耳が不自由\n- other: その他（careNeedsOther に内容を書く）\n\n乳幼児・高齢者は birthYearMonth から分かるので、ここには含めない。"
+                },
+                "description": "必要な配慮の種類（複数選択）。空の配列は「配慮は不要」、null は未入力",
+                "example": [
+                  "mobility",
+                  "food_allergy"
+                ]
+              },
+              "careNeedsOther": {
+                "type": "string",
+                "nullable": true,
+                "minLength": 1,
+                "maxLength": 100,
+                "description": "careNeeds に other を選んだときの内容。other を選んでいなければ入力できない（INVALID_REQUEST）。\n選択肢で答えられる内容を自由記述に書かせないため、自由記述はここだけにする。\n健康に関する情報が入りうるので、本人の世帯と管理者 API にしか返さない。",
+                "example": "ペースメーカーを使用"
+              },
+              "ageGroup": {
+                "type": "string",
+                "nullable": true,
+                "enum": [
+                  "infant",
+                  "child",
+                  "adult",
+                  "elderly",
+                  null
+                ],
+                "description": "年齢区分。birthYearMonth から、リクエスト時点の日本時間の年月で計算する（読み取り専用）。\n- infant: 0〜2歳\n- child: 3〜12歳\n- adult: 13〜64歳\n- elderly: 65歳以上\n\n年齢は月単位で数える（生まれた月を迎えたら1つ上がる）。birthYearMonth が null なら null。",
+                "example": "infant"
+              }
+            },
+            "required": [
+              "hasDevice",
+              "gender",
+              "birthYearMonth",
+              "careNeeds",
+              "careNeedsOther",
+              "ageGroup"
+            ]
+          }
+        ]
+      },
+      "UserRef": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "example": "01a19fe0-339a-77ad-8adf-2fd52c8110fa"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100,
+            "example": "山田太郎"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ]
+      },
+      "AddHouseholdMemberRequest": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/MemberAttributesInput"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100,
+                "example": "山田太郎"
+              }
+            },
+            "required": [
+              "name"
+            ]
+          }
+        ],
+        "description": "name は必須。属性は任意"
+      },
+      "UpdateHouseholdMemberRequest": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/MemberAttributesInput"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100,
+                "example": "山田太郎"
+              }
+            }
+          }
+        ],
+        "description": "すべて任意。省略した項目は変えず、null を送るとその項目を消す（name は消せない）"
+      },
+      "MyCheckinsResponse": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "user": {
+                  "$ref": "#/components/schemas/UserRef"
+                },
+                "checkin": {
+                  "type": "object",
+                  "nullable": true,
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "format": "uuid",
+                      "example": "01a19fe0-339a-77ad-8adf-2fd52c8110fa"
+                    },
+                    "shelter": {
+                      "$ref": "#/components/schemas/ShelterRef"
+                    },
+                    "checkedInAt": {
+                      "type": "string",
+                      "format": "date-time",
+                      "example": "2026-11-03T13:30:00+09:00"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "shelter",
+                    "checkedInAt"
+                  ]
+                }
+              },
+              "required": [
+                "user",
+                "checkin"
+              ]
+            }
+          }
+        },
+        "required": [
+          "items"
+        ]
+      },
+      "ShelterRef": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "example": "01a19fe0-339a-77ad-8adf-2fd52c8110fa"
+          },
+          "name": {
+            "type": "string",
+            "example": "第一小学校"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ]
+      },
+      "CheckinItems": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Checkin"
+            }
+          }
+        },
+        "required": [
+          "items"
+        ]
+      },
+      "Checkin": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "example": "01a19fe0-339a-77ad-8adf-2fd52c8110fa"
+          },
+          "userId": {
+            "type": "string",
+            "format": "uuid",
+            "example": "01a19fe0-339a-77ad-8adf-2fd52c8110fa"
+          },
+          "shelterId": {
+            "type": "string",
+            "format": "uuid",
+            "example": "01a19fe0-339a-77ad-8adf-2fd52c8110fa"
+          },
+          "disasterId": {
+            "type": "string",
+            "format": "uuid",
+            "example": "01a19fe0-339a-77ad-8adf-2fd52c8110fa"
+          },
+          "checkedInAt": {
+            "type": "string",
+            "format": "date-time",
+            "example": "2026-11-03T13:30:00+09:00"
+          },
+          "checkedOutAt": {
+            "type": "string",
+            "nullable": true,
+            "format": "date-time",
+            "example": "2026-11-03T13:30:00+09:00"
+          }
+        },
+        "required": [
+          "id",
+          "userId",
+          "shelterId",
+          "disasterId",
+          "checkedInAt",
+          "checkedOutAt"
+        ]
+      },
+      "CheckinRequest": {
+        "type": "object",
+        "properties": {
+          "userIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid",
+              "example": "01a19fe0-339a-77ad-8adf-2fd52c8110fa"
+            },
+            "minItems": 1,
+            "description": "チェックインする利用者。自分と同じ世帯のメンバーのみ指定できる。省略時は自分（端末トークンの持ち主）のみ"
+          },
+          "attributes": {
+            "type": "array",
+            "items": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/MemberAttributesInput"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "userId": {
+                      "type": "string",
+                      "format": "uuid",
+                      "example": "01a19fe0-339a-77ad-8adf-2fd52c8110fa"
+                    }
+                  },
+                  "required": [
+                    "userId"
+                  ]
+                }
+              ],
+              "description": "属性の入力。すべて任意。省略した項目は変えず、null を送るとその項目を消す。\n- careNeeds と careNeedsOther を同じリクエストで送るとき、careNeeds に other がなければ careNeedsOther は送れない（INVALID_REQUEST）。\n- careNeeds だけを送り、other が含まれていなければ、保存済みの careNeedsOther は消える。\n- careNeedsOther に文字列だけを送るときは、保存済みの careNeeds に other が含まれている必要がある。"
+            },
+            "minItems": 1,
+            "description": "事前に属性を登録していない人の属性を、チェックインと同時に登録する。任意。\n- 指定できるのは、このリクエストでチェックインする利用者だけ。同じ userId を2回指定すると INVALID_REQUEST。\n- PATCH /me/household/members/{userId} と同じく、利用者の属性として保存する。省略した項目は変えず、null を送るとその項目を消す。\n- チェックイン全体と同じトランザクションで処理し、チェックインが失敗したら属性も保存しない。"
+          }
+        }
+      },
+      "AdminCheckinItems": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AdminCheckin"
+            }
+          }
+        },
+        "required": [
+          "items"
+        ]
+      },
+      "AdminCheckin": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "example": "01a19fe0-339a-77ad-8adf-2fd52c8110fa"
+          },
+          "user": {
+            "$ref": "#/components/schemas/User"
+          },
+          "checkedInAt": {
+            "type": "string",
+            "format": "date-time",
+            "example": "2026-11-03T13:30:00+09:00"
+          },
+          "checkedOutAt": {
+            "type": "string",
+            "nullable": true,
+            "format": "date-time",
+            "example": "2026-11-03T13:30:00+09:00"
+          }
+        },
+        "required": [
+          "id",
+          "user",
+          "checkedInAt",
+          "checkedOutAt"
+        ]
+      },
+      "ShelterOccupantSummary": {
+        "type": "object",
+        "properties": {
+          "total": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "滞在中の人数",
+            "example": 132
+          },
+          "byAgeGroup": {
+            "type": "object",
+            "properties": {
+              "infant": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "child": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "adult": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "elderly": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "unknown": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "生まれた年月が未入力"
+              }
+            },
+            "required": [
+              "infant",
+              "child",
+              "adult",
+              "elderly",
+              "unknown"
+            ]
+          },
+          "byGender": {
+            "type": "object",
+            "properties": {
+              "male": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "female": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "other": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "unanswered": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "unknown": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "性別が未入力"
+              }
+            },
+            "required": [
+              "male",
+              "female",
+              "other",
+              "unanswered",
+              "unknown"
+            ]
+          },
+          "byCareNeed": {
+            "type": "object",
+            "properties": {
+              "mobility": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "nursing_care": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "pregnancy": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "food_allergy": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "medical": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "visual": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "hearing": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "other": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "mobility",
+              "nursing_care",
+              "pregnancy",
+              "food_allergy",
+              "medical",
+              "visual",
+              "hearing",
+              "other"
+            ],
+            "description": "配慮の種類ごとの人数。1人が複数を選べるので、合計は total と一致しない"
+          },
+          "withCareNeeds": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "配慮の種類を1つ以上選んだ人数"
+          },
+          "careNeedsUnknown": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "配慮の有無が未入力（careNeeds が null）の人数"
+          }
+        },
+        "required": [
+          "total",
+          "byAgeGroup",
+          "byGender",
+          "byCareNeed",
+          "withCareNeeds",
+          "careNeedsUnknown"
+        ]
+      },
+      "ProxyCheckinResponse": {
+        "type": "object",
+        "properties": {
+          "user": {
+            "$ref": "#/components/schemas/User"
+          },
+          "checkin": {
+            "$ref": "#/components/schemas/Checkin"
+          }
+        },
+        "required": [
+          "user",
+          "checkin"
+        ]
+      },
+      "ProxyCheckinRequest": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100,
+            "example": "山田太郎"
+          }
+        },
+        "required": [
+          "name"
+        ]
+      },
+      "SupplyOperationRequest": {
+        "type": "object",
+        "properties": {
+          "quantity": {
+            "type": "integer",
+            "minimum": 0,
+            "exclusiveMinimum": true,
+            "maximum": 1000000,
+            "example": 20
+          },
+          "operatorName": {
+            "type": "string",
+            "maxLength": 100,
+            "description": "管理画面で入力された運営者名（自己申告）",
+            "example": "受付担当A"
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 500,
+            "example": "朝の配布"
+          }
+        },
+        "required": [
+          "quantity"
+        ]
+      },
+      "SupplyTransactionItems": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SupplyTransaction"
+            }
+          }
+        },
+        "required": [
+          "items"
+        ]
+      },
+      "SupplyTransaction": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "example": "01a19fe0-339a-77ad-8adf-2fd52c8110fa"
+          },
+          "supply": {
+            "$ref": "#/components/schemas/SupplyRef"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "IN",
+              "OUT"
+            ]
+          },
+          "quantity": {
+            "type": "integer"
+          },
+          "operatorName": {
+            "type": "string",
+            "nullable": true
+          },
+          "note": {
+            "type": "string",
+            "nullable": true
+          },
+          "disasterId": {
+            "type": "string",
+            "nullable": true,
+            "format": "uuid",
+            "example": "01a19fe0-339a-77ad-8adf-2fd52c8110fa"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time",
+            "example": "2026-11-03T13:30:00+09:00"
+          }
+        },
+        "required": [
+          "id",
+          "supply",
+          "type",
+          "quantity",
+          "operatorName",
+          "note",
+          "disasterId",
+          "createdAt"
+        ]
+      },
+      "DisasterItems": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Disaster"
+            }
+          }
+        },
+        "required": [
+          "items"
+        ]
+      },
+      "CreateDisasterRequest": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "example": "2026年11月 ○○地震"
+          }
+        },
+        "required": [
+          "name"
+        ]
+      }
+    },
+    "parameters": {}
+  },
+  "paths": {
+    "/api/v1/shelters": {
+      "get": {
+        "operationId": "listShelters",
+        "tags": [
+          "Shelter"
+        ],
+        "security": [],
+        "summary": "避難所一覧",
+        "responses": {
+          "200": {
+            "description": "避難所一覧",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShelterItems"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "INTERNAL_ERROR",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/shelters/nearby": {
+      "get": {
+        "operationId": "listNearbyShelters",
+        "tags": [
+          "Shelter"
+        ],
+        "security": [],
+        "summary": "現在地から近い避難所",
+        "description": "アプリがGPSで得た現在地から、近い順に避難所を返す。このAPIはチェックインを行わない。\n- 距離は球面上の直線距離（ハーバーサイン公式）。道のりではない。\n- 距離の上限は設けない。どこまでを「近くにある」とみなすかはアプリが決める。",
+        "parameters": [
+          {
+            "schema": {
+              "type": "number",
+              "nullable": true,
+              "minimum": -90,
+              "maximum": 90,
+              "description": "端末の現在地の緯度",
+              "example": 35.6815
+            },
+            "required": false,
+            "description": "端末の現在地の緯度",
+            "name": "latitude",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "number",
+              "nullable": true,
+              "minimum": -180,
+              "maximum": 180,
+              "description": "端末の現在地の経度",
+              "example": 139.7665
+            },
+            "required": false,
+            "description": "端末の現在地の経度",
+            "name": "longitude",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 20,
+              "default": 5,
+              "description": "返す避難所の最大件数",
+              "example": 5
+            },
+            "required": false,
+            "description": "返す避難所の最大件数",
+            "name": "limit",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "近い順の避難所",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NearbyShelterItems"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "INVALID_REQUEST",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "INTERNAL_ERROR",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/shelters/{shelterId}": {
+      "get": {
+        "operationId": "getShelter",
+        "tags": [
+          "Shelter"
+        ],
+        "security": [],
+        "summary": "避難所詳細",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "example": "01a19fe0-339a-77ad-8adf-2fd52c8110fa"
+            },
+            "required": true,
+            "name": "shelterId",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "避難所",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Shelter"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "INVALID_REQUEST",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "SHELTER_NOT_FOUND",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "INTERNAL_ERROR",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/disasters/active": {
+      "get": {
+        "operationId": "getActiveDisaster",
+        "tags": [
+          "Disaster"
+        ],
+        "security": [],
+        "summary": "activeな災害",
+        "description": "activeな災害がない場合は `{ \"disaster\": null }` を返す。",
+        "responses": {
+          "200": {
+            "description": "activeな災害",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActiveDisasterResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "INTERNAL_ERROR",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/shelters/{shelterId}/supplies": {
+      "get": {
+        "operationId": "listShelterSupplies",
+        "tags": [
+          "Supply"
+        ],
+        "security": [],
+        "summary": "物資の在庫一覧",
+        "description": "全物資マスタを返し、在庫行がないものは quantity: 0 とする。",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "example": "01a19fe0-339a-77ad-8adf-2fd52c8110fa"
+            },
+            "required": true,
+            "name": "shelterId",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "在庫一覧",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShelterSupplyItems"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "INVALID_REQUEST",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "SHELTER_NOT_FOUND",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "INTERNAL_ERROR",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/users/{userId}": {
+      "put": {
+        "operationId": "putUser",
+        "tags": [
+          "User"
+        ],
+        "security": [
+          {},
+          {
+            "UserToken": []
+          }
+        ],
+        "summary": "利用者登録・名前と属性の更新",
+        "description": "アプリが初回起動時に生成したUUIDで利用者を登録する。新規作成時はその利用者だけの世帯を同時に作り、201 で端末トークン（deviceToken）を返す。\n- 端末トークンを返すのは、この登録のときだけ。以後の利用者APIは `Authorization: Bearer <deviceToken>` で呼ぶ。\n- 登録済みのIDなら、そのIDの端末トークンを付けたときだけ名前と属性を更新して 200 を返す。付けていない・違うときは 401 UNAUTHORIZED。\n- 登録のレスポンスを受け取れなかったなど、端末トークンを持たずに 401 になったら、新しいUUIDで登録し直す。\n- 属性は任意。省略した項目は変えず、null を送るとその項目を消す。\n- 端末を持たない家族（POST /me/household/members で追加した人）のIDは 403 FORBIDDEN。\n- このAPIでは careNeeds と careNeedsOther は null を返す。保存値は世帯APIで取得する。",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "example": "01a19fe0-339a-77ad-8adf-2fd52c8110fa"
+            },
+            "required": true,
+            "name": "userId",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PutUserRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "更新後の利用者",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/User"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "登録した利用者と端末トークン",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegisteredUser"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "INVALID_REQUEST",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHORIZED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "FORBIDDEN",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "INTERNAL_ERROR",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/me/household": {
+      "get": {
+        "operationId": "getHousehold",
+        "tags": [
+          "User"
+        ],
+        "summary": "自分の世帯とメンバー",
+        "description": "メンバーは登録順。",
+        "security": [
+          {
+            "UserToken": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "世帯",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Household"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHORIZED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "INTERNAL_ERROR",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/me/household/members": {
+      "post": {
+        "operationId": "addHouseholdMember",
+        "tags": [
+          "User"
+        ],
+        "summary": "端末を持たない家族を世帯に追加",
+        "description": "IDはサーバーが生成する。アプリを入れたときに、スマホを持たない家族の分も属性と一緒に登録しておく想定。\n- 属性は任意。",
+        "security": [
+          {
+            "UserToken": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddHouseholdMemberRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "追加した世帯メンバー",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/User"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "INVALID_REQUEST",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHORIZED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "INTERNAL_ERROR",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/me/household/members/{userId}": {
+      "patch": {
+        "operationId": "updateHouseholdMember",
+        "tags": [
+          "User"
+        ],
+        "summary": "世帯メンバーの名前・属性を編集",
+        "description": "自分を含む、同じ世帯のメンバーの名前と属性を編集する。端末を持つメンバーも編集できる。\n- 省略した項目は変えず、null を送るとその項目を消す（name は消せない）。\n- 別の世帯の利用者は 403 FORBIDDEN。",
+        "security": [
+          {
+            "UserToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "example": "01a19fe0-339a-77ad-8adf-2fd52c8110fa"
+            },
+            "required": true,
+            "name": "userId",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateHouseholdMemberRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "編集後の世帯メンバー",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/User"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "INVALID_REQUEST",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHORIZED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "FORBIDDEN",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "USER_NOT_FOUND",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "INTERNAL_ERROR",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "removeHouseholdMember",
+        "tags": [
+          "User"
+        ],
+        "summary": "端末を持たない家族を世帯から外す",
+        "description": "外せるのは、POST /me/household/members で追加した端末を持たない家族（hasDevice が false）だけ。\n- 端末を持つメンバーや自分、別の世帯の利用者は 403 FORBIDDEN。\n- 避難所に滞在中（チェックアウトしていない）なら 409 MEMBER_CHECKED_IN。先にチェックアウトする。\n- 過去のチェックインの記録は残す。",
+        "security": [
+          {
+            "UserToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "example": "01a19fe0-339a-77ad-8adf-2fd52c8110fa"
+            },
+            "required": true,
+            "name": "userId",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "外したあとの世帯",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Household"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "INVALID_REQUEST",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHORIZED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "FORBIDDEN",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "USER_NOT_FOUND",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "MEMBER_CHECKED_IN",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "INTERNAL_ERROR",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/me/checkins": {
+      "get": {
+        "operationId": "getMyCheckins",
+        "tags": [
+          "CheckIn"
+        ],
+        "summary": "世帯メンバー全員の現在のチェックイン状態",
+        "description": "チェックインしていないメンバーは checkin: null。",
+        "security": [
+          {
+            "UserToken": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "世帯メンバーごとの滞在状態",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MyCheckinsResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHORIZED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "INTERNAL_ERROR",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/shelters/{shelterId}/checkins": {
+      "post": {
+        "operationId": "checkin",
+        "tags": [
+          "CheckIn"
+        ],
+        "summary": "チェックイン（世帯まとめて可）",
+        "description": "全員分を1トランザクションで処理する。\n- 同じ避難所に滞在中のユーザーは既存のチェックインを返す（冪等）。\n- 別の避難所に滞在中のユーザーが1人でもいれば、全体を取り消して ALREADY_CHECKED_IN を返す。details.conflicts に対象ユーザーと滞在先（CheckinConflict の配列）が入る。\n- チェックインはactiveな災害に自動で紐づく。\n- attributes でチェックイン対象者の属性を同じトランザクション内で保存する。",
+        "security": [
+          {
+            "UserToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "example": "01a19fe0-339a-77ad-8adf-2fd52c8110fa"
+            },
+            "required": true,
+            "name": "shelterId",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CheckinRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "チェックイン（既存分を含む）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CheckinItems"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "INVALID_REQUEST",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHORIZED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "FORBIDDEN",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "SHELTER_NOT_FOUND",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "NO_ACTIVE_DISASTER / ALREADY_CHECKED_IN",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "INTERNAL_ERROR",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/checkins/{checkinId}/checkout": {
+      "post": {
+        "operationId": "checkout",
+        "tags": [
+          "CheckIn"
+        ],
+        "summary": "チェックアウト（世帯メンバー分も可）",
+        "security": [
+          {
+            "UserToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "example": "01a19fe0-339a-77ad-8adf-2fd52c8110fa"
+            },
+            "required": true,
+            "name": "checkinId",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "更新後のチェックイン",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Checkin"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "INVALID_REQUEST",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHORIZED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "FORBIDDEN",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "CHECKIN_NOT_FOUND",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "NOT_CHECKED_IN",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "INTERNAL_ERROR",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/shelters/{shelterId}/checkins": {
+      "get": {
+        "operationId": "listCheckins",
+        "tags": [
+          "Admin"
+        ],
+        "summary": "避難者一覧",
+        "description": "user に保存済みの属性と年齢区分を含める。",
+        "security": [
+          {
+            "AdminToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "example": "01a19fe0-339a-77ad-8adf-2fd52c8110fa"
+            },
+            "required": true,
+            "name": "shelterId",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "active"
+              ],
+              "description": "active: 滞在中のみ。省略時はactiveな災害の全件"
+            },
+            "required": false,
+            "description": "active: 滞在中のみ。省略時はactiveな災害の全件",
+            "name": "status",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "避難者一覧",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminCheckinItems"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "INVALID_REQUEST",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHORIZED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "SHELTER_NOT_FOUND",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "INTERNAL_ERROR",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "proxyCheckin",
+        "tags": [
+          "Admin"
+        ],
+        "summary": "代理チェックイン（優先度低）",
+        "description": "スマホを持たない人を運営者が代理でチェックインする。ユーザー（と単独の世帯）を同時に作成する。",
+        "security": [
+          {
+            "AdminToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "example": "01a19fe0-339a-77ad-8adf-2fd52c8110fa"
+            },
+            "required": true,
+            "name": "shelterId",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProxyCheckinRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "作成したユーザーとチェックイン",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProxyCheckinResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "INVALID_REQUEST",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHORIZED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "SHELTER_NOT_FOUND",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "NO_ACTIVE_DISASTER",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "INTERNAL_ERROR",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/shelters/{shelterId}/checkins/summary": {
+      "get": {
+        "operationId": "getOccupantSummary",
+        "tags": [
+          "Admin"
+        ],
+        "summary": "滞在者の属性別の人数",
+        "description": "activeな災害で、いま避難所に滞在している（チェックアウトしていない）人を、年齢区分・性別・配慮項目ごとに数える。\n- 年齢区分はリクエスト時点の日本時間の年月で計算する。\n- activeな災害がなければ、エラーにせずすべて 0 を返す。",
+        "security": [
+          {
+            "AdminToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "example": "01a19fe0-339a-77ad-8adf-2fd52c8110fa"
+            },
+            "required": true,
+            "name": "shelterId",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "属性別の人数",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShelterOccupantSummary"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "INVALID_REQUEST",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHORIZED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "SHELTER_NOT_FOUND",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "INTERNAL_ERROR",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/checkins/{checkinId}/checkout": {
+      "post": {
+        "operationId": "proxyCheckout",
+        "tags": [
+          "Admin"
+        ],
+        "summary": "代理チェックアウト",
+        "description": "世帯の制約なしにチェックアウトする。",
+        "security": [
+          {
+            "AdminToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "example": "01a19fe0-339a-77ad-8adf-2fd52c8110fa"
+            },
+            "required": true,
+            "name": "checkinId",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "更新後のチェックイン",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Checkin"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "INVALID_REQUEST",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHORIZED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "CHECKIN_NOT_FOUND",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "NOT_CHECKED_IN",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "INTERNAL_ERROR",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/shelters/{shelterId}/supplies/{supplyId}/in": {
+      "post": {
+        "operationId": "supplyIn",
+        "tags": [
+          "Admin"
+        ],
+        "summary": "入庫",
+        "description": "在庫更新と履歴の記録を1トランザクションで行う。activeな災害があれば履歴に紐づける（なくても入庫できる）。",
+        "security": [
+          {
+            "AdminToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "example": "01a19fe0-339a-77ad-8adf-2fd52c8110fa"
+            },
+            "required": true,
+            "name": "shelterId",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "example": "01a19fe0-339a-77ad-8adf-2fd52c8110fa"
+            },
+            "required": true,
+            "name": "supplyId",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SupplyOperationRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "更新後の在庫",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShelterSupply"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "INVALID_REQUEST",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHORIZED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "SHELTER_NOT_FOUND / SUPPLY_NOT_FOUND",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "INTERNAL_ERROR",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/shelters/{shelterId}/supplies/{supplyId}/out": {
+      "post": {
+        "operationId": "supplyOut",
+        "tags": [
+          "Admin"
+        ],
+        "summary": "配布",
+        "description": "在庫更新と履歴の記録を1トランザクションで行う。在庫より多い数量は INSUFFICIENT_SUPPLY。",
+        "security": [
+          {
+            "AdminToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "example": "01a19fe0-339a-77ad-8adf-2fd52c8110fa"
+            },
+            "required": true,
+            "name": "shelterId",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "example": "01a19fe0-339a-77ad-8adf-2fd52c8110fa"
+            },
+            "required": true,
+            "name": "supplyId",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SupplyOperationRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "更新後の在庫",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShelterSupply"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "INVALID_REQUEST",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHORIZED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "SHELTER_NOT_FOUND / SUPPLY_NOT_FOUND",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "INSUFFICIENT_SUPPLY",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "INTERNAL_ERROR",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/shelters/{shelterId}/supply-transactions": {
+      "get": {
+        "operationId": "listTransactions",
+        "tags": [
+          "Admin"
+        ],
+        "summary": "物資の入出庫履歴",
+        "security": [
+          {
+            "AdminToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "example": "01a19fe0-339a-77ad-8adf-2fd52c8110fa"
+            },
+            "required": true,
+            "name": "shelterId",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "example": "01a19fe0-339a-77ad-8adf-2fd52c8110fa"
+            },
+            "required": false,
+            "name": "disasterId",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "example": "01a19fe0-339a-77ad-8adf-2fd52c8110fa"
+            },
+            "required": false,
+            "name": "supplyId",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "入出庫履歴（新しい順）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SupplyTransactionItems"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "INVALID_REQUEST",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHORIZED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "SHELTER_NOT_FOUND",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "INTERNAL_ERROR",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/disasters": {
+      "get": {
+        "operationId": "listDisasters",
+        "tags": [
+          "Admin"
+        ],
+        "summary": "災害一覧（過去分を含む、新しい順）",
+        "security": [
+          {
+            "AdminToken": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "災害一覧",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DisasterItems"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHORIZED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "INTERNAL_ERROR",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "createDisaster",
+        "tags": [
+          "Admin"
+        ],
+        "summary": "災害を開始",
+        "security": [
+          {
+            "AdminToken": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateDisasterRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "開始した災害",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Disaster"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "INVALID_REQUEST",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHORIZED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "DISASTER_ALREADY_ACTIVE",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "INTERNAL_ERROR",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/disasters/{disasterId}/close": {
+      "post": {
+        "operationId": "closeDisaster",
+        "tags": [
+          "Admin"
+        ],
+        "summary": "災害を終了",
+        "description": "滞在中のチェックインをすべてチェックアウトする。",
+        "security": [
+          {
+            "AdminToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "example": "01a19fe0-339a-77ad-8adf-2fd52c8110fa"
+            },
+            "required": true,
+            "name": "disasterId",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "終了した災害",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Disaster"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "INVALID_REQUEST",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHORIZED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "DISASTER_NOT_FOUND",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "DISASTER_ALREADY_CLOSED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "INTERNAL_ERROR",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,6 +1,16 @@
 # API設計
 
-詳細なリクエスト/レスポンスのスキーマは、`@hono/zod-openapi` が生成する OpenAPI（`GET /api/v1/openapi.json`）を正とする。本書は概要と設計意図を記述する。
+詳細なリクエスト/レスポンスのスキーマは、`@hono/zod-openapi` が生成する OpenAPI を正とする。本書は概要と設計意図を記述する。
+
+仕様は次の3か所で確認できる。
+
+| 場所 | 用途 |
+| --- | --- |
+| `docs/openapi.json`（リポジトリ内） | サーバーを起動せずにクライアントのコード生成やモックサーバーに使う。`npm run openapi` で更新する |
+| `GET /api/v1/openapi.json` | 起動中のサーバーが配信する仕様 |
+| `GET /api/v1/docs` | ブラウザで見られるAPIドキュメント（Swagger UI） |
+
+まだ実装していないエンドポイントも仕様には載っており、呼ぶと `501 NOT_IMPLEMENTED` を返す。
 
 ## 共通ルール
 
@@ -13,16 +23,22 @@
 | 日時 | ISO 8601（オフセット付き） 例: `2026-11-03T13:30:00+09:00` |
 | 一覧 | 配列を直接返さず `{ "items": [...] }` で包む |
 | ページング | なし（デモ規模） |
+| ステータス | 作成系（チェックイン、世帯メンバー追加、災害の開始、代理チェックイン）は `201`、それ以外の成功は `200` |
+| リクエストボディ | ボディを取るPOSTは、項目がすべて任意でも `{}` を送る |
 
 ## 認証区分
 
 | 区分 | ヘッダー | 失敗時 |
 | --- | --- | --- |
 | 公開 | なし | — |
-| 利用者 | `X-User-Id: <userId>` | ヘッダーなし・存在しないユーザー → `401 UNAUTHORIZED` |
-| 管理者 | `Authorization: Bearer <ADMIN_TOKEN>` | トークン不一致 → `401 UNAUTHORIZED` |
+| 利用者 | `Authorization: Bearer <端末トークン>` | ヘッダーなし・どの利用者のものでもないトークン → `401 UNAUTHORIZED` |
+| 管理者 | `Authorization: Bearer <Cognito のアクセストークン>` | ヘッダーなし・署名や発行元が違う・期限切れ・ID トークン → `401 UNAUTHORIZED` |
 
-管理者APIはすべて `/api/v1/admin/` 配下に置き、middlewareをパス単位で適用する。
+- 端末トークンは、利用者の登録（`PUT /users/:userId`）のレスポンス（201）で1回だけ返す。アプリは端末の安全な保存場所に保存する。
+- 管理者のトークンは、運営者が Cognito でログインして受け取る。ローカル開発では `npm run admin:token` で作る（[development.md](./development.md#管理者apiを呼ぶ)）。
+- 方式の背景は [architecture.md](./architecture.md#7-認証方針)。
+
+管理者APIはすべて `/api/v1/admin/` 配下に置き、middlewareをパス単位で適用する。本番では、API Gateway の JWT オーソライザーも同じパスに付ける。
 
 ## エンドポイント一覧
 
@@ -33,19 +49,22 @@
 | Method | Path | 概要 | 利用 |
 | --- | --- | --- | --- |
 | GET | `/shelters` | 避難所一覧 | App, Admin |
+| GET | `/shelters/nearby?latitude=&longitude=` | 現在地から近い避難所 | App |
 | GET | `/shelters/:shelterId` | 避難所詳細 | App, Admin |
-| GET | `/beacons/shelter?major=&minor=` | Beaconから避難所を取得 | App |
 | GET | `/disasters/active` | activeな災害 | App, Admin |
 | GET | `/shelters/:shelterId/supplies` | 物資の在庫一覧 | App, Admin |
-| GET | `/openapi.json` | API仕様 | 開発用 |
+| GET | `/openapi.json` | API仕様（OpenAPI 3.0） | 開発用 |
+| GET | `/docs` | APIドキュメント（Swagger UI） | 開発用 |
 
-### 利用者（`X-User-Id`）
+### 利用者（端末トークン）
 
 | Method | Path | 概要 | 利用 |
 | --- | --- | --- | --- |
-| PUT | `/users/:userId` | 利用者登録・名前更新（※`X-User-Id`不要） | App |
+| PUT | `/users/:userId` | 利用者登録（端末トークン不要。201 で端末トークンを返す）・名前と属性の更新（端末トークンが必要） | App |
 | GET | `/me/household` | 自分の世帯とメンバー | App |
 | POST | `/me/household/members` | 端末を持たない家族を世帯に追加 | App |
+| PATCH | `/me/household/members/:userId` | 世帯メンバーの名前・属性を編集 | App |
+| DELETE | `/me/household/members/:userId` | 端末を持たない家族を世帯から外す | App |
 | GET | `/me/checkins` | 世帯メンバー全員の現在のチェックイン状態 | App |
 | POST | `/shelters/:shelterId/checkins` | チェックイン（世帯まとめて可） | App |
 | POST | `/checkins/:checkinId/checkout` | チェックアウト（世帯メンバー分も可） | App |
@@ -55,6 +74,7 @@
 | Method | Path | 概要 | 利用 |
 | --- | --- | --- | --- |
 | GET | `/admin/shelters/:shelterId/checkins` | 避難者一覧 | Admin |
+| GET | `/admin/shelters/:shelterId/checkins/summary` | 滞在者の属性別の人数 | Admin |
 | POST | `/admin/shelters/:shelterId/checkins` | 代理チェックイン（優先度低） | Admin |
 | POST | `/admin/checkins/:checkinId/checkout` | 代理チェックアウト | Admin |
 | POST | `/admin/shelters/:shelterId/supplies/:supplyId/in` | 入庫 | Admin |
@@ -92,33 +112,44 @@
 - `currentOccupancy`: `checked_out_at IS NULL` のチェックイン数。
 - `isOverCapacity`: `currentOccupancy > capacity`。満員でもチェックインは拒否しない。
 
+### `GET /shelters/nearby?latitude=&longitude=&limit=`
+
+アプリがGPSで得た現在地から、近い順に避難所を返す。**このAPIはチェックインを行わない**。フロー全体は [gps-checkin.md](./gps-checkin.md)。
+
+| クエリ | 必須 | 説明 |
+| --- | --- | --- |
+| `latitude` | ○ | 現在地の緯度（-90〜90） |
+| `longitude` | ○ | 現在地の経度（-180〜180） |
+| `limit` | | 返す最大件数（1〜20、省略時は5） |
+
+```json
+{
+  "items": [
+    {
+      "id": "0193...",
+      "name": "○○小学校",
+      "capacity": 500,
+      "currentOccupancy": 132,
+      "isOverCapacity": false,
+      "latitude": 35.6812,
+      "longitude": 139.7671,
+      "distanceMeters": 72
+    }
+  ]
+}
+```
+
+- `distanceMeters`: 現在地から避難所までの直線距離（m、四捨五入）。ハーバーサイン公式で求め、道のりではない。
+- 距離の上限は設けない。どこまでを「近くにある」とみなすかはアプリが決める（[gps-checkin.md](./gps-checkin.md#フロー)）。
+- 避難所は数十件程度の想定なので、全件の距離を計算して並べ替える。件数が増えたら PostGIS などの空間インデックスを検討する。
+
+エラー: `INVALID_REQUEST` (400)
+
 ### `GET /shelters/:shelterId`
 
 一覧の1要素と同じ形を返す。
 
 エラー: `SHELTER_NOT_FOUND` (404)
-
----
-
-## Beacon
-
-### `GET /beacons/shelter?major=&minor=`
-
-アプリが検出したiBeaconの major / minor から避難所を取得する。**このAPIはチェックインを行わない**。フロー全体は [ble-checkin.md](./ble-checkin.md)。
-
-```json
-{
-  "shelter": {
-    "id": "0193...",
-    "name": "○○小学校",
-    "capacity": 500,
-    "currentOccupancy": 132,
-    "isOverCapacity": false
-  }
-}
-```
-
-エラー: `INVALID_REQUEST` (400), `BEACON_NOT_FOUND` (404)
 
 ---
 
@@ -160,30 +191,115 @@ Request: `{ "name": "2026年11月 ○○地震" }`
 
 ## User / Household
 
+### 属性
+
+物資の必要量や必要な対応を判断するために、世帯メンバーごとに属性を持つ（#31）。アプリを入れたときに、本人とスマホを持たない家族の分を事前に登録しておく。災害時には、位置を送ってきた端末の世帯から属性を引けるので、到着前の人の属性も到着予測で使える。事前に登録していない人の分は、チェックイン時にも入力できる。
+
+| 項目 | 値 | 説明 |
+| --- | --- | --- |
+| `gender` | `male` / `female` / `other` / `unanswered` | `unanswered` は本人が回答しないことを選んだ場合 |
+| `birthYearMonth` | `"2024-05"`（YYYY-MM） | 生まれた年月。日は持たない。1900-01〜今月 |
+| `careNeeds` | 配慮の種類の配列（下表） | 複数選択。空の配列は「配慮は不要」、`null` は未入力 |
+| `careNeedsOther` | string（100字まで） | `careNeeds` に `other` を選んだときだけ入力できる |
+| `ageGroup` | `infant` / `child` / `adult` / `elderly` | **読み取り専用**。`birthYearMonth` から計算する |
+
+- すべて任意。まだ入力していない項目は `null` を返す。
+- 入力では、省略した項目は変えず、`null` を送るとその項目を消す。
+
+#### 配慮の種類（`careNeeds`）
+
+| 値 | 内容 |
+| --- | --- |
+| `mobility` | 歩行が困難・車いす |
+| `nursing_care` | 介護が必要 |
+| `pregnancy` | 妊娠中 |
+| `food_allergy` | 食物アレルギー |
+| `medical` | 常用薬・医療機器（透析、在宅酸素など） |
+| `visual` | 目が不自由 |
+| `hearing` | 耳が不自由 |
+| `other` | その他（`careNeedsOther` に内容を書く） |
+
+- 自由記述の欄を一般の備考にすると、選択肢で答えられる内容（「車いす」「卵アレルギー」など）まで書かれ、集計や物資の計算に使えなくなる。そのため選択式を基本にし、自由記述は「その他」のときだけにする。「その他」に多く書かれる内容は、選択肢に足していく。
+- 乳幼児・高齢者は `birthYearMonth` から分かるので、選択肢に含めない。
+- 同じ値を2回選ぶと `INVALID_REQUEST`。
+- `careNeeds` と `careNeedsOther` を同じリクエストで送るとき、`careNeeds` に `other` がなければ `careNeedsOther` に文字列を指定できない（`INVALID_REQUEST`）。
+- `other` を外すと保存済みの `careNeedsOther` は消える。`careNeedsOther` に文字列だけを送るときは、保存済みの `careNeeds` に `other` が必要。`careNeedsOther: null` は自由記述をクリアする。
+
+#### 年齢区分（`ageGroup`）
+
+- 年齢区分は保存しない。事前登録から災害までの間に区分が変わるため、リクエスト時点の日本時間の年月で計算する。年齢は月単位で数え、生まれた月を迎えたら1つ上がる。
+
+  | `ageGroup` | 年齢 |
+  | --- | --- |
+  | `infant` | 0〜2歳 |
+  | `child` | 3〜12歳 |
+  | `adult` | 13〜64歳 |
+  | `elderly` | 65歳以上 |
+
+#### 公開範囲
+
+`careNeeds` と `careNeedsOther` には健康に関する情報が入りうるので、本人の世帯（`/me/...`）と管理者APIにしか返さない。
+
 ### `PUT /users/:userId`
 
-アプリが初回起動時に生成したUUIDで利用者を登録する。冪等で、既存なら名前を更新する。新規作成時はその利用者だけの世帯を同時に作る。
+アプリが初回起動時に生成したUUIDで利用者を登録する。冪等で、既存なら名前と属性を更新する。新規作成時はその利用者だけの世帯を同時に作る。
 
-Request: `{ "name": "山田太郎" }`
+この認証不要のAPIでは、レスポンスの `careNeeds` と `careNeedsOther` は常に `null`。保存した値は `GET /me/household` から取得する。
+
+Request:
+
+```json
+{
+  "name": "山田太郎",
+  "gender": "male",
+  "birthYearMonth": "1985-04",
+  "careNeeds": []
+}
+```
 
 ```json
 {
   "id": "0193...",
   "name": "山田太郎",
-  "householdId": "0193..."
+  "householdId": "0193...",
+  "gender": "male",
+  "birthYearMonth": "1985-04",
+  "careNeeds": null,
+  "careNeedsOther": null,
+  "ageGroup": "adult"
 }
 ```
 
-エラー: `INVALID_REQUEST` (400)
+エラー: `INVALID_REQUEST` (400), `FORBIDDEN` (403, 端末を持たない家族のID)
 
 ### `GET /me/household`
+
+メンバーは登録順。`hasDevice` が `false` のメンバー（端末を持たない家族）だけを世帯から外せる。
 
 ```json
 {
   "id": "0193...",
   "members": [
-    { "id": "0193...", "name": "山田太郎" },
-    { "id": "0193...", "name": "山田花子" }
+    {
+      "id": "0193...",
+      "name": "山田太郎",
+      "hasDevice": true,
+      "gender": "male",
+      "birthYearMonth": "1985-04",
+      "careNeeds": [],
+      "careNeedsOther": null,
+      "ageGroup": "adult"
+    },
+    {
+      "id": "0193...",
+      "name": "山田花子",
+      "hasDevice": false,
+      "gender": "female",
+      "birthYearMonth": "2024-05",
+      "careNeeds": ["food_allergy", "other"],
+      "careNeedsOther": "心臓の持病で通院中",
+      "ageGroup": "infant"
+    }
   ]
 }
 ```
@@ -192,9 +308,33 @@ Request: `{ "name": "山田太郎" }`
 
 端末を持たない家族を、自分と同じ世帯に追加する。IDはサーバーが生成する。
 
-Request: `{ "name": "山田花子" }`
+Request: `{ "name": "山田花子", "gender": "female", "birthYearMonth": "2024-05" }`（属性は任意）
 
-Response: 作成したユーザー（`{ id, name, householdId }`）
+Response: 作成したユーザー（`PUT /users/:userId` のレスポンスと同じ形）
+
+### `PATCH /me/household/members/:userId`
+
+自分を含む、同じ世帯のメンバーの名前と属性を編集する。端末を持つメンバーも編集できる。
+
+Request: `{ "careNeeds": ["mobility"] }`（すべて任意。`name` は `null` にできない）
+
+Response: 編集後のユーザー
+
+エラー: `INVALID_REQUEST` (400), `FORBIDDEN` (403, 別の世帯の利用者), `USER_NOT_FOUND` (404)
+
+### `DELETE /me/household/members/:userId`
+
+端末を持たない家族を世帯から外す。過去のチェックインの記録は残す。
+
+Response: 外したあとの世帯（`GET /me/household` と同じ形）
+
+エラー:
+
+| code | status | 条件 |
+| --- | --- | --- |
+| `FORBIDDEN` | 403 | 端末を持つメンバー・自分・別の世帯の利用者（取り外し済みを含む） |
+| `USER_NOT_FOUND` | 404 | 利用者 ID が存在しない |
+| `MEMBER_CHECKED_IN` | 409 | 避難所に滞在中。先にチェックアウトする |
 
 ---
 
@@ -206,16 +346,22 @@ Request:
 
 ```json
 {
-  "userIds": ["<自分のid>", "<世帯メンバーのid>"]
+  "userIds": ["<自分のid>", "<世帯メンバーのid>"],
+  "attributes": [
+    { "userId": "<世帯メンバーのid>", "gender": "female", "birthYearMonth": "1950-08", "careNeeds": ["mobility"] }
+  ]
 }
 ```
 
-- `userIds` は任意。省略時は自分（`X-User-Id`）のみ。
+- `userIds` は任意。省略時は自分（端末トークンの持ち主）のみ。その場合もボディは `{}` を送る。
 - 指定できるのは自分と同じ世帯のメンバーのみ。
 - 全員分を1トランザクションで処理する。
   - 同じ避難所に滞在中のユーザーは既存のチェックインを返す（冪等）。
   - 別の避難所に滞在中のユーザーが1人でもいれば、全体を取り消して409を返す。アプリは「○○から移動しますか？」と確認し、チェックアウト後に再度チェックインする。
 - チェックインはactiveな災害に自動で紐づく。
+- `attributes` は任意。指定した人の属性をチェックインと同時に保存する。
+  - 指定できるのは、このリクエストでチェックインする利用者だけ。同じ `userId` を2回指定すると `INVALID_REQUEST`。
+  - `PATCH /me/household/members/:userId` と同じく利用者の属性として保存する。チェックインが失敗したら属性も保存しない。
 
 Response:
 
@@ -301,12 +447,25 @@ Response: 更新後のチェックイン
 | --- | --- |
 | `status=active` | 滞在中のみ（省略時はactive災害の全件） |
 
+- activeな災害のチェックインだけを、到着順（`checkedInAt` の昇順）で返す。
+- activeな災害がなければ、エラーにせず空の一覧を返す。
+- `user` には保存済みの属性（`careNeeds`・`careNeedsOther` を含む）と年齢区分が入る。
+
 ```json
 {
   "items": [
     {
       "id": "0193...",
-      "user": { "id": "0193...", "name": "山田太郎", "householdId": "0193..." },
+      "user": {
+        "id": "0193...",
+        "name": "山田太郎",
+        "householdId": "0193...",
+        "gender": "male",
+        "birthYearMonth": "1985-04",
+        "careNeeds": [],
+        "careNeedsOther": null,
+        "ageGroup": "adult"
+      },
       "checkedInAt": "2026-11-03T13:30:00+09:00",
       "checkedOutAt": null
     }
@@ -314,15 +473,42 @@ Response: 更新後のチェックイン
 }
 ```
 
+### `GET /admin/shelters/:shelterId/checkins/summary`
+
+activeな災害で、いま避難所に滞在している（チェックアウトしていない）人を、属性ごとに数える。activeな災害がなければ、エラーにせずすべて `0` を返す。
+
+```json
+{
+  "total": 132,
+  "byAgeGroup": { "infant": 4, "child": 18, "adult": 70, "elderly": 30, "unknown": 10 },
+  "byGender": { "male": 60, "female": 58, "other": 1, "unanswered": 3, "unknown": 10 },
+  "byCareNeed": {
+    "mobility": 6, "nursing_care": 3, "pregnancy": 2, "food_allergy": 5,
+    "medical": 4, "visual": 1, "hearing": 1, "other": 2
+  },
+  "withCareNeeds": 18,
+  "careNeedsUnknown": 25
+}
+```
+
+- `unknown` / `careNeedsUnknown` はその項目が未入力の人数。
+- `byCareNeed` は1人が複数を選べるので、合計は `total` と一致しない。配慮が必要な人の数は `withCareNeeds` を使う。
+
 ### `POST /admin/shelters/:shelterId/checkins`（優先度低）
 
 スマホを持たない人を運営者が代理でチェックインする。ユーザー（と単独の世帯）を同時に作成する。
 
 Request: `{ "name": "鈴木一郎" }`
 
+Response: 作成したユーザーとチェックイン（`{ "user": {...}, "checkin": {...} }`）
+
 ### `POST /admin/checkins/:checkinId/checkout`
 
 世帯の制約なしにチェックアウトする。
+
+Response: 更新後のチェックイン
+
+エラー: `CHECKIN_NOT_FOUND` (404), `NOT_CHECKED_IN` (409, チェックアウト済み)
 
 ---
 
@@ -358,16 +544,21 @@ Request:
 }
 ```
 
-- `quantity`: 1以上の整数（必須）
-- `operatorName`, `note`: 任意
+- `quantity`: 1以上、1,000,000以下の整数（必須）
+- `operatorName`, `note`: 任意。空文字は `null` として記録する
 - 在庫更新と履歴の記録を1トランザクションで行う（[database.md](./database.md#物資の入庫配布)）。
 - activeな災害があれば履歴に紐づける。なくても入庫・配布はできる（平時の備蓄）。
+- 在庫行がない物資への入庫は、在庫0から数える。配布は在庫0として扱うので `INSUFFICIENT_SUPPLY` になる。
 
 Response: 更新後の在庫（`{ id, name, unit, quantity }`）
 
-エラー: `INVALID_REQUEST` (400), `SHELTER_NOT_FOUND` / `SUPPLY_NOT_FOUND` (404), `INSUFFICIENT_SUPPLY` (409, 配布のみ)
+エラー: `INVALID_REQUEST` (400), `SHELTER_NOT_FOUND` / `SUPPLY_NOT_FOUND` (404), `INSUFFICIENT_SUPPLY` (409, 配布のみ。`details` に `{ "available": 現在の在庫, "requested": 要求数 }`)
 
 ### `GET /admin/shelters/:shelterId/supply-transactions`
+
+新しい順（`createdAt` の降順）に返す。
+
+エラー: `SHELTER_NOT_FOUND` (404)
 
 | Query | 説明 |
 | --- | --- |
@@ -415,7 +606,7 @@ const CheckInRequest = z.object({
 }
 ```
 
-`details` は任意。`message` は開発者向けで、画面表示の文言はクライアントが `code` から決める。
+`details` は任意。`INVALID_REQUEST` では `details.issues` に、項目（`path`）ごとの理由（`message`）が入る。`message` は開発者向けで、画面表示の文言はクライアントが `code` から決める。
 
 | code | HTTP Status |
 | --- | --- |
@@ -424,22 +615,24 @@ const CheckInRequest = z.object({
 | `FORBIDDEN` | 403 |
 | `USER_NOT_FOUND` | 404 |
 | `SHELTER_NOT_FOUND` | 404 |
-| `BEACON_NOT_FOUND` | 404 |
 | `CHECKIN_NOT_FOUND` | 404 |
 | `SUPPLY_NOT_FOUND` | 404 |
 | `DISASTER_NOT_FOUND` | 404 |
+| `NOT_FOUND` | 404（存在しないパス） |
 | `ALREADY_CHECKED_IN` | 409 |
 | `NOT_CHECKED_IN` | 409 |
+| `MEMBER_CHECKED_IN` | 409（滞在中の家族を世帯から外そうとした） |
 | `INSUFFICIENT_SUPPLY` | 409 |
 | `NO_ACTIVE_DISASTER` | 409 |
 | `DISASTER_ALREADY_ACTIVE` | 409 |
 | `DISASTER_ALREADY_CLOSED` | 409 |
 | `INTERNAL_ERROR` | 500 |
+| `NOT_IMPLEMENTED` | 501（仕様だけ定義し、まだ実装していないエンドポイント） |
 
 ## 認証の発展
 
-- 利用者: `user-auth.ts` を、マイナンバーカード（JPKI）による本人確認やCognitoのJWT検証に差し替える。Serviceは「リクエスト者のuserId」だけを受け取るため影響しない。
-- 管理者: `admin-auth.ts` をCognitoに差し替え、Roleを導入する。
+- 利用者: `user-auth.ts` を、マイナンバーカード（JPKI）による本人確認に差し替える。Serviceは「リクエスト者のuserId」だけを受け取るため影響しない。
+- 管理者: Cognito のグループで Role を導入し、`admin-auth.ts` でトークンのグループ（`cognito:groups`）を見る。
 
 | Role | 権限 |
 | --- | --- |

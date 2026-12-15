@@ -1,26 +1,36 @@
 # 利用者アプリ（Flutter）への依頼事項
 
-バックエンドの設計に合わせて、利用者アプリ側で実装してほしいことをまとめる。API仕様の詳細は `GET /api/v1/openapi.json` を正とし、概要は [api.md](../api.md) を参照。
+バックエンドの設計に合わせて、利用者アプリ側で実装してほしいことをまとめる。API仕様の詳細は OpenAPI（`docs/openapi.json`。サーバー起動中は `/api/v1/docs` でも見られる）を正とし、概要は [api.md](../api.md) を参照。
 
 ## 1. API接続
 
 - Base URL は環境ごとに切り替えられるようにする（ローカル: 開発PCのLAN IP:3000 / 本番: API GatewayのURL）。
-- OpenAPI から `openapi-generator`（dart / dart-dio）でクライアントを生成して使うことを推奨。
+- OpenAPI（リポジトリの `docs/openapi.json`）から `openapi-generator`（dart / dart-dio）でクライアントを生成して使うことを推奨。
+- サーバーの実装を待たずに開発できるよう、`docs/openapi.json` からモックサーバーを立てられる（例: `npx @stoplight/prism-cli mock docs/openapi.json`）。
 - エラーレスポンスは `{ "error": { "code", "message", "details" } }`。画面の文言は `message` ではなく `code` から決める（[エラーコード一覧](../api.md#エラー形式)）。
 
-## 2. 利用者の識別（疑似認証）
+## 2. 利用者の識別（端末トークン）
 
-1. 初回起動時に **UUID v7**（v4でも可）を生成し、端末に永続化する（`shared_preferences` / `flutter_secure_storage` など）。
-2. 名前入力画面を出し、`PUT /api/v1/users/:userId`（body: `{ "name" }`）で登録する。何度呼んでもよい（名前変更にも使う）。
-3. 以降、利用者APIにはすべて `X-User-Id: <userId>` ヘッダーを付ける。
-4. `401 UNAUTHORIZED` が返った場合（DBリセット等）は、保存済みのIDで `PUT /users/:userId` を再実行して復旧する。
+1. 初回起動時に **UUID v7**（v4でも可）を生成する。
+2. 名前入力画面を出し、`PUT /api/v1/users/:userId`（body: `{ "name" }`）で登録する。新規登録なら `201` で、レスポンスの `deviceToken` に端末トークンが入る。**トークンを返すのはこのときだけ**。
+3. 利用者IDと端末トークンを、端末の安全な保存場所（`flutter_secure_storage`。Keychain / Keystore）に保存する。`shared_preferences` には置かない。
+4. 以降、利用者APIにはすべて `Authorization: Bearer <deviceToken>` ヘッダーを付ける。名前や属性を変えるときの `PUT /users/:userId` にも付ける（`200` が返る）。
+5. `401 UNAUTHORIZED` が返った場合（DBの作り直し、トークンの消失など）は、保存しているIDとトークンを捨て、**新しいUUIDで** 1 からやり直す。同じIDでは登録し直せない（トークンなしの `PUT` も `401` になる）。
 
-> 発表では「現在は端末IDによる簡易識別。将来はマイナンバーカードで本人確認」と説明する想定。差し替え時もヘッダー部分が変わるだけになるよう、HTTPクライアントの共通処理（interceptor）でヘッダーを付けてほしい。
+> 発表では「現在は端末ごとのトークンによる識別。将来はマイナンバーカードで本人確認」と説明する想定。差し替え時もヘッダー部分が変わるだけになるよう、HTTPクライアントの共通処理（interceptor）でヘッダーを付けてほしい。方式の背景は [architecture.md](../architecture.md#7-認証方針)。
 
 ## 3. 世帯メンバー
 
 - スマホを持たない家族（子ども・高齢者など）を `POST /api/v1/me/household/members`（body: `{ "name" }`）で追加する画面を用意する。
 - 世帯メンバー一覧は `GET /api/v1/me/household`。
+- **属性の事前登録**:
+  - アプリを入れたときの登録の流れで、本人と家族の属性（性別・生まれた年月・必要な配慮）も入力してもらう。すべて任意。
+  - 必要な配慮は選択肢から複数選んでもらう（`careNeeds`）。自由記述の欄は「その他」を選んだときだけ表示する（`careNeedsOther`）。選択肢で答えられる内容を自由記述に書かれると、集計に使えなくなるため。「配慮は不要」を選べるようにし、そのときは空の配列を送る。
+  - 本人は `PUT /users/:userId`、家族は `POST /me/household/members` のボディに属性を足して送る。
+  - 編集は `PATCH /me/household/members/:userId`、家族を外すのは `DELETE /me/household/members/:userId`（`hasDevice: false` の人だけ）。
+  - 取り外しが成功すると更新後の世帯が返るので、世帯一覧とチェックイン対象を更新する。滞在中の家族には `409 MEMBER_CHECKED_IN` が返るので、先にチェックアウトを案内する。
+  - 年齢区分（`ageGroup`）はサーバーが計算して返すので、アプリは生まれた年月だけを送る。
+  - 項目と値は [api.md の「属性」](../api.md#属性) を参照。
 - 同じ世帯のメンバーは、誰でも全員分のチェックイン・チェックアウトができる。
 - 自分のスマホを持つ家族は、それぞれのアプリで個別に登録・チェックインする（既存世帯への参加機能は現段階ではない）。
 
@@ -30,22 +40,21 @@
   - 現段階はactiveな災害がシステム全体で1件の前提。将来、自治体ごとに災害を分ける場合は、検出した避難所を指定して取得する形になる。災害の取得はAPIクライアントの1か所にまとめてほしい。
 - `disaster` が `null` の場合はチェックインできない（`409 NO_ACTIVE_DISASTER`）。「現在開設中の避難所はありません」等を表示する。
 
-## 5. BLEによる避難所検出
+## 5. GPSによる避難所検出
 
-フロー全体は [ble-checkin.md](../ble-checkin.md)。
+フロー全体は [gps-checkin.md](../gps-checkin.md)。
 
-- iBeacon をスキャンする（`flutter_beacon` / `dchs_flutter_beacon` 等）。
-- iOS では CoreLocation のリージョン監視を使うため、**システム共通のUUIDをアプリの定数として持つ**（値はバックエンドチームから共有する）。
-- 検出した `major` / `minor` で `GET /api/v1/beacons/shelter?major=&minor=` を呼び、避難所名を表示する。
-  - `404 BEACON_NOT_FOUND` は無視してよい（他システムのBeacon等）。
-- **Beaconを検出しただけでチェックインしないこと。** 必ず利用者がボタンを押してチェックインする。
-- 距離による絞り込み（RSSIが弱すぎるものを除外する等）はアプリ側の判断で行ってよい。サーバーには送らない。
-- 必要な権限: Bluetooth、位置情報（iOS: `NSLocationWhenInUseUsageDescription` / `NSBluetoothAlwaysUsageDescription`、Android: `BLUETOOTH_SCAN` / `ACCESS_FINE_LOCATION`）。
+- 端末のGPSで現在地を取得する（`geolocator` 等）。
+- 取得した緯度・経度で `GET /api/v1/shelters/nearby?latitude=&longitude=` を呼ぶ。近い順の避難所が `distanceMeters`（現在地からの直線距離）付きで返る。
+- サーバーは距離の上限を設けない。どこまでを「近くにある」とみなして「○○が近くにあります」と表示するかは、端末の測位精度（accuracy）も見てアプリ側で決めてよい。
+- いちばん近い避難所だけでなく候補を並べ、利用者が選べるようにする（避難所どうしが近い場合や、屋内でGPSがずれる場合に備える）。
+- **近くにいるだけでチェックインしないこと。** 必ず利用者がボタンを押してチェックインする。
+- 必要な権限: 位置情報（iOS: `NSLocationWhenInUseUsageDescription`、Android: `ACCESS_FINE_LOCATION`）。避難所の検出だけなら使用中の権限で足りる。到着予測のためのバックグラウンド取得は [arrival-forecast.md](../arrival-forecast.md) を参照。
 
-## 6. 避難所一覧からの選択（Beaconがない場合）
+## 6. 避難所一覧からの選択（現在地が取れない場合）
 
-- `GET /api/v1/shelters` で一覧を表示し、選んだ避難所でチェックインできるようにする。
-- `latitude` / `longitude` があれば地図表示や距離順の並び替えに使ってよい（NULLの避難所もある）。
+- 位置情報の権限がない、測位できないなどの場合は、`GET /api/v1/shelters` で一覧を表示し、選んだ避難所でチェックインできるようにする。
+- `latitude` / `longitude` は地図表示に使ってよい（全避難所に入っている）。
 - `isOverCapacity: true` の避難所は「定員超過」と表示する（チェックイン自体はできる）。
 
 ## 7. チェックイン

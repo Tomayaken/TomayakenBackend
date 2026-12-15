@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import {
+  boolean,
   check,
   doublePrecision,
   index,
@@ -59,30 +60,16 @@ export const shelters = pgTable(
     name: text("name").notNull(),
     address: text("address"),
     capacity: integer("capacity").notNull(),
-    latitude: doublePrecision("latitude"),
-    longitude: doublePrecision("longitude"),
+    // 利用者アプリはGPSの現在地から近い避難所を探すので、座標は必須
+    latitude: doublePrecision("latitude").notNull(),
+    longitude: doublePrecision("longitude").notNull(),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
-  (t) => [check("shelters_capacity_check", sql`${t.capacity} >= 0`)],
-);
-
-export const shelterBeacons = pgTable(
-  "shelter_beacons",
-  {
-    id: id(),
-    shelterId: uuid("shelter_id")
-      .notNull()
-      .references(() => shelters.id),
-    major: integer("major").notNull(),
-    minor: integer("minor").notNull(),
-    createdAt: createdAt(),
-  },
   (t) => [
-    uniqueIndex("shelter_beacons_major_minor_idx").on(t.major, t.minor),
-    index("shelter_beacons_shelter_id_idx").on(t.shelterId),
-    check("shelter_beacons_major_check", sql`${t.major} between 0 and 65535`),
-    check("shelter_beacons_minor_check", sql`${t.minor} between 0 and 65535`),
+    check("shelters_capacity_check", sql`${t.capacity} >= 0`),
+    check("shelters_latitude_check", sql`${t.latitude} between -90 and 90`),
+    check("shelters_longitude_check", sql`${t.longitude} between -180 and 180`),
   ],
 );
 
@@ -100,10 +87,45 @@ export const users = pgTable(
       .notNull()
       .references(() => households.id),
     name: text("name").notNull(),
+    // アプリから自分で登録した利用者（端末を持つ本人）なら true。
+    // 世帯に追加された家族・代理登録は false で、利用者APIの認証には使えない
+    hasDevice: boolean("has_device").notNull().default(false),
+    // 端末トークン（利用者APIの認証に使う）の SHA-256。登録したときに1回だけアプリに返し、
+    // サーバーにはハッシュだけを残す。端末を持たない家族・代理登録は null
+    deviceTokenHash: text("device_token_hash").unique(),
+    gender: text("gender", { enum: ["male", "female", "other", "unanswered"] }),
+    birthYearMonth: text("birth_year_month"),
+    careNeeds: text("care_needs", {
+      enum: [
+        "mobility",
+        "nursing_care",
+        "pregnancy",
+        "food_allergy",
+        "medical",
+        "visual",
+        "hearing",
+        "other",
+      ],
+    }).array(),
+    careNeedsOther: text("care_needs_other"),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
-  (t) => [index("users_household_id_idx").on(t.householdId)],
+  (t) => [
+    index("users_household_id_idx").on(t.householdId),
+    check(
+      "users_gender_check",
+      sql`${t.gender} in ('male', 'female', 'other', 'unanswered')`,
+    ),
+    check(
+      "users_birth_year_month_check",
+      sql`${t.birthYearMonth} ~ '^[0-9]{4}-(0[1-9]|1[0-2])$' and ${t.birthYearMonth} >= '1900-01'`,
+    ),
+    check(
+      "users_care_needs_other_check",
+      sql`${t.careNeedsOther} is null or (coalesce('other' = any(${t.careNeeds}), false) and char_length(${t.careNeedsOther}) between 1 and 100)`,
+    ),
+  ],
 );
 
 export const checkins = pgTable(
@@ -234,10 +256,7 @@ export const userLocationPoints = pgTable(
       .defaultNow(),
   },
   (t) => [
-    index("user_location_points_user_recorded_idx").on(
-      t.userId,
-      t.recordedAt,
-    ),
+    index("user_location_points_user_recorded_idx").on(t.userId, t.recordedAt),
     check(
       "user_location_points_latitude_check",
       sql`${t.latitude} between -90 and 90`,

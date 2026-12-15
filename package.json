@@ -8,7 +8,21 @@
     "node": ">=24"
   },
   "scripts": {
+    "dev": "tsx watch --env-file-if-exists=.env src/server.ts",
+    "start": "tsx --env-file-if-exists=.env src/server.ts",
+    "openapi": "tsx src/scripts/export-openapi.ts",
+    "smoke": "tsx src/scripts/smoke.ts",
+    "admin:token": "tsx src/scripts/dev-admin-token.ts",
+    "worker:dev": "wrangler dev",
+    "deploy:staging": "wrangler deploy",
+    "test": "vitest run --project unit",
+    "test:db": "vitest run --project db",
+    "test:all": "vitest run",
     "typecheck": "tsc --noEmit",
+    "lint": "biome lint .",
+    "format": "biome format --write .",
+    "check": "biome check .",
+    "check:fix": "biome check --write .",
     "db:up": "docker compose up -d --wait db",
     "db:down": "docker compose down",
     "db:generate": "drizzle-kit generate",
@@ -22,15 +36,25 @@
     "url": "git+https://github.com/Tomayaken/TomayakenBackend.git"
   },
   "dependencies": {
+    "@aws-sdk/rds-signer": "^3.1186.0",
+    "@hono/node-server": "^2.1.6",
+    "@hono/swagger-ui": "^0.6.2",
+    "@hono/zod-openapi": "^1.6.3",
     "drizzle-orm": "^0.45.4",
+    "hono": "^4.13.16",
+    "jose": "^6.3.0",
     "pg": "^8.23.1",
-    "uuid": "^14.0.3"
+    "uuid": "^14.0.3",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@biomejs/biome": "2.6.4",
     "@types/node": "24",
     "@types/pg": "^8.23.1",
     "drizzle-kit": "^0.31.11",
     "tsx": "^4.23.15",
-    "typescript": "^7.0.2"
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.0",
+    "wrangler": "^4.169.1"
   }
 }

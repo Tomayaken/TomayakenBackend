@@ -1,0 +1,42 @@
+name: Deploy staging
+
+# dev ブランチの最新を Cloudflare Workers の staging にデプロイする
+# （docs/infrastructure.md「staging 環境」）
+on:
+  push:
+    branches: [dev]
+    # ドキュメントだけの変更ではデプロイしない。
+    # docs/openapi.json もサーバーの動作には使わない（サーバーは起動時に仕様を作る）
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+      - "explainers/**"
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-staging
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Migrate / Deploy
+    runs-on: ubuntu-latest
+    environment: staging
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: jdx/mise-action@v2
+
+      - run: npm ci
+
+      # Hyperdrive ではなく Neon に直接つないでマイグレーションを流す
+      - name: Migrate
+        run: npm run db:migrate
+        env:
+          DATABASE_URL: ${{ secrets.STAGING_DATABASE_URL }}
+
+      - name: Deploy
+        run: npm run deploy:staging
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}

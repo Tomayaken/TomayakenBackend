@@ -8,6 +8,34 @@
       "when": 1793687733957,
       "tag": "0000_init",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1794889553242,
+      "tag": "0001_gps_shelter_search",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1795494035543,
+      "tag": "0002_users_has_device",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1796103315112,
+      "tag": "0003_common_lila_cheney",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1796707405281,
+      "tag": "0004_workable_plazm",
+      "breakpoints": true
     }
   ]
 }

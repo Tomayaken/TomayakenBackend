@@ -19,7 +19,6 @@
 | users | checkins | `checkins.user_id` |
 | users | user_location_points | `user_location_points.user_id` |
 | shelters | checkins | `checkins.shelter_id` |
-| shelters | shelter_beacons | `shelter_beacons.shelter_id` |
 | shelters | shelter_supplies | `shelter_supplies.shelter_id` |
 | shelters | supply_transactions | `supply_transactions.shelter_id` |
 | supplies | shelter_supplies | `shelter_supplies.supply_id` |
@@ -55,27 +54,12 @@
 | name | text | NOT NULL | |
 | address | text | NULL可 | |
 | capacity | integer | NOT NULL, >= 0 | 収容人数 |
-| latitude | double precision | NULL可 | |
-| longitude | double precision | NULL可 | |
+| latitude | double precision | NOT NULL, -90〜90 | 現在地から近い避難所を探すのに使う |
+| longitude | double precision | NOT NULL, -180〜180 | 同上 |
 | created_at | timestamptz | NOT NULL | |
 | updated_at | timestamptz | NOT NULL | |
 
 現在人数（`currentOccupancy`）はカラムに持たず、`checkins` の滞在中レコード数から求める。
-
-## shelter_beacons
-
-BLE Beacon（iBeacon）と避難所の対応。1避難所に複数Beaconを置ける。
-
-| カラム | 型 | 制約 | 説明 |
-| --- | --- | --- | --- |
-| id | uuid | PK | |
-| shelter_id | uuid | FK → shelters.id, NOT NULL | |
-| major | integer | NOT NULL, 0〜65535 | |
-| minor | integer | NOT NULL, 0〜65535 | |
-| created_at | timestamptz | NOT NULL | |
-
-- ユニーク制約: `(major, minor)`
-- iBeaconのUUIDはシステム共通の1つとし、DBには持たない（アプリの定数）。
 
 ## households
 
@@ -95,13 +79,23 @@ BLE Beacon（iBeacon）と避難所の対応。1避難所に複数Beaconを置�
 | id | uuid | PK | アプリ利用者はアプリが生成したUUID。世帯メンバー・代理登録はサーバーが生成 |
 | household_id | uuid | FK → households.id, NOT NULL | |
 | name | text | NOT NULL | |
+| has_device | boolean | NOT NULL, 既定 false | アプリから自分で登録した利用者（端末を持つ本人）なら true |
+| device_token_hash | text | NULL可, UNIQUE | 端末トークン（利用者APIの認証に使う）の SHA-256（16進）。端末を持たない家族・代理登録は null |
+| gender | text | CHECK (`male` / `female` / `other` / `unanswered`) | 未入力は NULL |
+| birth_year_month | text | CHECK (`YYYY-MM`、1900-01以降) | 生まれた年月。年齢区分は保存せず計算する |
+| care_needs | text[] | 値は api.md の配慮の種類 | 空の配列は「配慮は不要」、NULL は未入力 |
+| care_needs_other | text | `other` があるときだけ非NULL、1〜100文字 | 「その他」の内容（健康に関する情報が入りうる） |
 | created_at | timestamptz | NOT NULL | |
 | updated_at | timestamptz | NOT NULL | |
 
 - アプリ利用者が初めて登録されたとき、その人だけの世帯を同時に作る。
-- 端末を持たない家族は同じ `household_id` のユーザーとして追加する。
+- 端末を持たない家族は同じ `household_id` のユーザーとして追加する（`has_device = false`）。
+- 利用者APIの認証に使えるのは `has_device = true` の利用者だけ。登録のときに作った端末トークンの SHA-256 を `device_token_hash` に持つ（一意）。トークン自体は保存しない。家族・代理登録は `device_token_hash` が null で、`PUT /users/:userId` での登録・改名もさせない。
 - 同じ世帯のメンバーは互いにチェックイン・チェックアウトできる（上下関係はない）。
-- 将来追加しうる項目: `age_group`, `special_notes`, `emergency_contact`
+- 属性（`gender` 〜 `care_needs_other`）は災害をまたいで使う。アプリを入れたときに事前に登録しておき、到着予測と物資の必要量の計算に使う（[api.md](./api.md#属性)）。
+- 端末を持たない家族を外すときは、新しい単独世帯を作り、その利用者の `household_id` を移す。利用者 ID と過去のチェックインへの参照は保持する。元の世帯の一覧・人数・チェックイン対象からは外れる。取り外しとチェックインは元の世帯行を `FOR NO KEY UPDATE` でロックしてから所属を確認し、取り外しは滞在中の記録がない場合だけ行う。
+- 世帯から外した家族も、過去のチェックインの記録が参照するので行は消さない（外し方は #31 の実装で決める）。
+- 将来追加しうる項目: `emergency_contact`
 
 ## checkins
 
