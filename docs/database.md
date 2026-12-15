@@ -207,8 +207,8 @@
 | received_at | timestamptz | NOT NULL | サーバーが受信した時刻 |
 
 - インデックス: `(user_id, recorded_at)`
-- 偽装された位置（`isMocked`）と精度の悪い点（`accuracy > 100`）、未来または60分より前の点は、受信時に捨てて保存しない。
-- 受信時に、そのユーザーの保持期間（60分）より古い点を削除する。災害終了時はすべて削除する。
+- 偽装された位置（`isMocked`）と精度の悪い点・無効な点（`accuracy > 100` または負）、5分を超えて未来または60分より前の点は、受信時に捨てて保存しない。
+- 受信時に、そのユーザーの保持期間（60分）より古い点を削除する。チェックイン時はチェックインした人の点を、災害終了時はすべて削除する。
 
 ## トランザクション
 
@@ -235,7 +235,8 @@ BEGIN
   対象ユーザー全員の滞在中checkinを確認
     - 同じ避難所に滞在中のユーザー → 既存レコードを返す（冪等）
     - 別の避難所に滞在中のユーザーが1人でもいる → ALREADY_CHECKED_IN でROLLBACK
-  残りのユーザー分の checkins INSERT
+  残りのユーザー分の checkins INSERT（was_forecasted は INSERT の前に判定する）
+  対象ユーザーの user_location_points DELETE
 COMMIT
 ```
 

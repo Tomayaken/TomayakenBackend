@@ -23,6 +23,7 @@ describe("supplyService.listShelterSupplies", () => {
       { id: P.blanket, name: "毛布", unit: "piece", quantity: 80 },
       { id: P.meal, name: "非常食", unit: "meal", quantity: 0 },
       { id: P.toilet, name: "簡易トイレ", unit: "piece", quantity: 0 },
+      { id: P.infantMilk, name: "乳児用ミルク", unit: "meal", quantity: 0 },
     ]);
   });
 
@@ -59,6 +60,7 @@ describe("GET /api/v1/shelters/:shelterId/supplies", () => {
       [P.blanket, 0],
       [P.meal, 1500],
       [P.toilet, 200],
+      [P.infantMilk, 0],
     ]);
   });
 

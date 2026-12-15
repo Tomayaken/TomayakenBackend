@@ -11,6 +11,7 @@ import {
 } from "./openapi.js";
 import { adminCheckinRoutes } from "./routes/admin/checkins.js";
 import { adminDisasterRoutes } from "./routes/admin/disasters.js";
+import { adminForecastRoutes } from "./routes/admin/forecast.js";
 import { adminSupplyRoutes } from "./routes/admin/supplies.js";
 import { checkinRoutes } from "./routes/checkins.js";
 import { disasterRoutes } from "./routes/disasters.js";
@@ -44,7 +45,8 @@ export function createApp() {
     .route("/", checkinRoutes)
     .route("/", adminCheckinRoutes)
     .route("/", adminSupplyRoutes)
-    .route("/", adminDisasterRoutes);
+    .route("/", adminDisasterRoutes)
+    .route("/", adminForecastRoutes);
   app.route("/api/v1", api);
 
   registerSecuritySchemes(app);

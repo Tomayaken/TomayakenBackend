@@ -2,8 +2,10 @@ import { getDb } from "../db/client.js";
 import { AppError } from "../errors/app-error.js";
 import * as checkinRepository from "../repositories/checkin-repository.js";
 import * as disasterRepository from "../repositories/disaster-repository.js";
+import * as locationRepository from "../repositories/location-repository.js";
 import * as shelterRepository from "../repositories/shelter-repository.js";
 import * as userRepository from "../repositories/user-repository.js";
+import * as forecastService from "./forecast-service.js";
 import { attributePatch, withAgeGroup } from "./member-attributes.js";
 
 /** 日時を API の形式（ISO 文字列）にする。チェックインを返す関数はすべてこれを通す */
@@ -165,6 +167,13 @@ export function checkIn(
     }
     const disaster = await disasterRepository.findActive(tx, "share");
     if (!disaster) throw new AppError("NO_ACTIVE_DISASTER");
+    // 世帯まとめてのチェックインでは、対象メンバー全員に同じ値を記録する
+    const wasForecasted = await forecastService.wasHouseholdForecasted(
+      tx,
+      members.map((member) => member.id),
+      shelterId,
+      new Date(),
+    );
 
     const conflicts: {
       userId: string;
@@ -194,6 +203,7 @@ export function checkIn(
             userId,
             shelterId,
             disasterId: disaster.id,
+            wasForecasted,
           });
           if (row) rows.set(userId, row);
         }
@@ -202,6 +212,9 @@ export function checkIn(
     if (conflicts.length) {
       throw new AppError("ALREADY_CHECKED_IN", undefined, { conflicts });
     }
+    // チェックインした人の位置の履歴は消す。チェックアウトした後に、
+    // チェックイン前の（避難所の近くの）点で再び予測に入らないようにする
+    await locationRepository.deleteByUsers(tx, ids);
     for (const id of [...patches.keys()].sort()) {
       const patch = patches.get(id);
       if (!patch) continue;

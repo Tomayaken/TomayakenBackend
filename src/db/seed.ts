@@ -24,6 +24,7 @@ export const SEED_IDS = {
     blanket: "01a19fe0-339d-7651-b398-96213c70a1a8",
     meal: "01a19fe0-339d-7651-b398-9a864c36ded3",
     toilet: "01a19fe0-339d-7651-b398-9c4255cce3eb",
+    infantMilk: "01a27867-1ec7-77f2-9e26-6c3e278cf550",
   },
   disaster: "01a19fe0-339d-7651-b398-a1815a9a5e03",
 } as const;
@@ -61,14 +62,22 @@ const shelterRows = [
   },
 ];
 
-// 1人あたりの必要量はデモ用の仮の値
-const supplyRows = [
+// 1人あたりの必要量はデモ用の仮の値。
+// 対象属性（target*）が null の物資は全員を対象にする（docs/database.md「supplies」）
+const everyone = {
+  targetAgeGroups: null,
+  targetGenders: null,
+  targetCareNeeds: null,
+};
+
+const supplyRows: (typeof supplies.$inferInsert)[] = [
   {
     id: P.water,
     name: "水",
     unit: "bottle",
     consumptionType: "daily",
     quantityPerPerson: 3,
+    ...everyone,
   },
   {
     id: P.blanket,
@@ -76,6 +85,7 @@ const supplyRows = [
     unit: "piece",
     consumptionType: "per_person",
     quantityPerPerson: 1,
+    ...everyone,
   },
   {
     id: P.meal,
@@ -83,6 +93,7 @@ const supplyRows = [
     unit: "meal",
     consumptionType: "daily",
     quantityPerPerson: 3,
+    ...everyone,
   },
   {
     id: P.toilet,
@@ -90,8 +101,19 @@ const supplyRows = [
     unit: "piece",
     consumptionType: "daily",
     quantityPerPerson: 5,
+    ...everyone,
   },
-] as const;
+  {
+    id: P.infantMilk,
+    name: "乳児用ミルク",
+    unit: "meal",
+    consumptionType: "daily",
+    quantityPerPerson: 6,
+    targetAgeGroups: ["infant"],
+    targetGenders: null,
+    targetCareNeeds: null,
+  },
+];
 
 const stockRows = [
   { shelterId: S.elementarySchool, supplyId: P.water, quantity: 600 },
@@ -122,7 +144,7 @@ export async function seed(db: Db) {
       });
     await tx
       .insert(supplies)
-      .values([...supplyRows])
+      .values(supplyRows)
       .onConflictDoUpdate({
         target: supplies.id,
         set: {
@@ -130,6 +152,9 @@ export async function seed(db: Db) {
           unit: excluded("unit"),
           consumptionType: excluded("consumption_type"),
           quantityPerPerson: excluded("quantity_per_person"),
+          targetAgeGroups: excluded("target_age_groups"),
+          targetGenders: excluded("target_genders"),
+          targetCareNeeds: excluded("target_care_needs"),
         },
       });
     await tx.insert(shelterSupplies).values(stockRows).onConflictDoNothing();

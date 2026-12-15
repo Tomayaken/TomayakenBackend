@@ -1,4 +1,4 @@
-import { and, asc, eq, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import type { Executor } from "../db/client.js";
 import { households, users } from "../db/schema.js";
 
@@ -47,6 +47,16 @@ export async function findByHouseholdId(db: Executor, householdId: string) {
     .select({ ...userColumns, ...attributeColumns, hasDevice: users.hasDevice })
     .from(users)
     .where(eq(users.householdId, householdId))
+    .orderBy(asc(users.createdAt), asc(users.id));
+}
+
+/** 複数の世帯のメンバーを属性付きで返す */
+export async function findByHouseholdIds(db: Executor, householdIds: string[]) {
+  if (householdIds.length === 0) return [];
+  return db
+    .select({ ...userColumns, ...attributeColumns })
+    .from(users)
+    .where(inArray(users.householdId, householdIds))
     .orderBy(asc(users.createdAt), asc(users.id));
 }
 

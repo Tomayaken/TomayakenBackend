@@ -754,6 +754,101 @@
           "name"
         ]
       },
+      "PostLocationsResponse": {
+        "type": "object",
+        "properties": {
+          "tracking": {
+            "type": "boolean",
+            "description": "false なら activeな災害がないか本人が滞在中。アプリは定期送信を止める",
+            "example": true
+          },
+          "acceptedCount": {
+            "type": "integer",
+            "description": "実際に保存した点の数",
+            "example": 1
+          }
+        },
+        "required": [
+          "tracking",
+          "acceptedCount"
+        ]
+      },
+      "PostLocationsRequest": {
+        "type": "object",
+        "properties": {
+          "points": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LocationPointInput"
+            },
+            "minItems": 1,
+            "maxItems": 100
+          },
+          "declaredShelterId": {
+            "type": "string",
+            "nullable": true,
+            "format": "uuid",
+            "example": "01a19fe0-339a-77ad-8adf-2fd52c8110fa",
+            "description": "利用者がアプリで行き先として選んだ避難所のID。null または省略時は申告なし"
+          }
+        },
+        "required": [
+          "points"
+        ]
+      },
+      "LocationPointInput": {
+        "type": "object",
+        "properties": {
+          "latitude": {
+            "type": "number",
+            "minimum": -90,
+            "maximum": 90,
+            "example": 35.6815
+          },
+          "longitude": {
+            "type": "number",
+            "minimum": -180,
+            "maximum": 180,
+            "example": 139.7665
+          },
+          "accuracy": {
+            "type": "number",
+            "description": "水平精度（m）。100 を超える点と、無効値（iOS の -1 など負の値）の点は保存しない（リクエスト全体はエラーにしない）",
+            "example": 12.5
+          },
+          "speed": {
+            "type": "number",
+            "nullable": true,
+            "description": "OS が算出した速さ（m/s）。負の値（iOS の -1 など、取れなかったときの無効値）は null として扱う",
+            "example": 1.1
+          },
+          "heading": {
+            "type": "number",
+            "nullable": true,
+            "maximum": 360,
+            "exclusiveMaximum": true,
+            "description": "OS が算出した進行方向（真北から時計回りの度、0以上360未満）。負の値（無効値）は null として扱う",
+            "example": 42
+          },
+          "isMocked": {
+            "type": "boolean",
+            "description": "偽装された位置か（Android）。true の点は保存しない",
+            "example": false
+          },
+          "recordedAt": {
+            "type": "string",
+            "format": "date-time",
+            "example": "2026-11-03T13:30:00+09:00",
+            "description": "端末で測位した日時。サーバーの時刻より5分を超えて未来の点と、60分より前の点は保存しない"
+          }
+        },
+        "required": [
+          "latitude",
+          "longitude",
+          "accuracy",
+          "recordedAt"
+        ]
+      },
       "CheckinItems": {
         "type": "object",
         "properties": {
@@ -1245,6 +1340,286 @@
         },
         "required": [
           "name"
+        ]
+      },
+      "ArrivalForecastResponse": {
+        "type": "object",
+        "properties": {
+          "disasterId": {
+            "type": "string",
+            "nullable": true,
+            "format": "uuid",
+            "example": "01a19fe0-339a-77ad-8adf-2fd52c8110fa",
+            "description": "activeな災害。なければ null（全避難所の予測人数は 0）"
+          },
+          "calculatedAt": {
+            "type": "string",
+            "format": "date-time",
+            "example": "2026-11-03T13:30:00+09:00"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ArrivalForecastItem"
+            }
+          }
+        },
+        "required": [
+          "disasterId",
+          "calculatedAt",
+          "items"
+        ]
+      },
+      "ArrivalForecastItem": {
+        "type": "object",
+        "properties": {
+          "shelter": {
+            "$ref": "#/components/schemas/ShelterSummary"
+          },
+          "coverage": {
+            "$ref": "#/components/schemas/ForecastCoverage"
+          },
+          "within30Min": {
+            "$ref": "#/components/schemas/ForecastWindow"
+          },
+          "within60Min": {
+            "$ref": "#/components/schemas/ForecastWindow"
+          },
+          "within180Min": {
+            "$ref": "#/components/schemas/ForecastWindow"
+          },
+          "byMethod": {
+            "type": "object",
+            "properties": {
+              "nearby": {
+                "type": "integer"
+              },
+              "declared": {
+                "type": "integer"
+              },
+              "heading": {
+                "type": "integer"
+              },
+              "osHeading": {
+                "type": "integer"
+              },
+              "paused": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "nearby",
+              "declared",
+              "heading",
+              "osHeading",
+              "paused"
+            ],
+            "description": "180分以内の observed の判定方法別の内訳"
+          }
+        },
+        "required": [
+          "shelter",
+          "coverage",
+          "within30Min",
+          "within60Min",
+          "within180Min",
+          "byMethod"
+        ]
+      },
+      "ForecastCoverage": {
+        "type": "object",
+        "properties": {
+          "rate": {
+            "type": "number",
+            "example": 0.5
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "shelter",
+              "overall",
+              "default"
+            ],
+            "description": "shelter: その避難所の実測 / overall: 災害全体の実測 / default: 初期値"
+          },
+          "sampleSize": {
+            "type": "integer",
+            "description": "カバー率の分母のチェックイン人数（default のときはその避難所の累計チェックイン人数）",
+            "example": 24
+          }
+        },
+        "required": [
+          "rate",
+          "source",
+          "sampleSize"
+        ]
+      },
+      "ForecastWindow": {
+        "type": "object",
+        "properties": {
+          "observed": {
+            "type": "integer",
+            "description": "アプリの位置情報から把握できている未チェックインの世帯人数（補正前）",
+            "example": 6
+          },
+          "estimated": {
+            "type": "integer",
+            "description": "カバー率で割り戻した推定人数（observed が 0 なら 0、それ以外は ceil(observed / coverage.rate)）",
+            "example": 12
+          }
+        },
+        "required": [
+          "observed",
+          "estimated"
+        ]
+      },
+      "SupplyForecastResponse": {
+        "type": "object",
+        "properties": {
+          "disasterId": {
+            "type": "string",
+            "nullable": true,
+            "format": "uuid",
+            "example": "01a19fe0-339a-77ad-8adf-2fd52c8110fa"
+          },
+          "calculatedAt": {
+            "type": "string",
+            "format": "date-time",
+            "example": "2026-11-03T13:30:00+09:00"
+          },
+          "days": {
+            "type": "integer",
+            "example": 1
+          },
+          "shelters": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "shelter": {
+                  "$ref": "#/components/schemas/ShelterSummary"
+                },
+                "forecastArrivals": {
+                  "type": "integer",
+                  "description": "180分以内の補正後予測到着人数（within180Min.estimated）",
+                  "example": 30
+                },
+                "supplies": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/SupplyForecastItem"
+                  }
+                }
+              },
+              "required": [
+                "shelter",
+                "forecastArrivals",
+                "supplies"
+              ]
+            }
+          },
+          "transfers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SupplyTransfer"
+            },
+            "description": "不足量が大きい避難所から順に、直線距離が近い余剰避難所から引き当てた移送の提案"
+          }
+        },
+        "required": [
+          "disasterId",
+          "calculatedAt",
+          "days",
+          "shelters",
+          "transfers"
+        ]
+      },
+      "SupplyForecastItem": {
+        "type": "object",
+        "properties": {
+          "supply": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/SupplyRef"
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "consumptionType": {
+                    "type": "string",
+                    "enum": [
+                      "daily",
+                      "per_person"
+                    ]
+                  },
+                  "quantityPerPerson": {
+                    "type": "number",
+                    "example": 3
+                  }
+                },
+                "required": [
+                  "consumptionType",
+                  "quantityPerPerson"
+                ]
+              }
+            ]
+          },
+          "targetCount": {
+            "type": "integer",
+            "description": "対象人数。全員対象の物資は currentOccupancy + forecastArrivals、対象属性がある物資は属性補完後の人数の切り上げ",
+            "example": 162
+          },
+          "currentStock": {
+            "type": "integer",
+            "example": 400
+          },
+          "required": {
+            "type": "integer",
+            "description": "daily: ceil(targetCount × quantityPerPerson × days)、per_person: ceil(targetCount × quantityPerPerson)",
+            "example": 486
+          },
+          "balance": {
+            "type": "integer",
+            "description": "currentStock - required（正なら余剰、負なら不足）",
+            "example": -86
+          }
+        },
+        "required": [
+          "supply",
+          "targetCount",
+          "currentStock",
+          "required",
+          "balance"
+        ]
+      },
+      "SupplyTransfer": {
+        "type": "object",
+        "properties": {
+          "supply": {
+            "$ref": "#/components/schemas/SupplyRef"
+          },
+          "fromShelter": {
+            "$ref": "#/components/schemas/ShelterRef"
+          },
+          "toShelter": {
+            "$ref": "#/components/schemas/ShelterRef"
+          },
+          "quantity": {
+            "type": "integer",
+            "example": 86
+          },
+          "distanceMeters": {
+            "type": "integer",
+            "description": "避難所間の直線距離（m、四捨五入）",
+            "example": 5820
+          }
+        },
+        "required": [
+          "supply",
+          "fromShelter",
+          "toShelter",
+          "quantity",
+          "distanceMeters"
         ]
       }
     },
@@ -1968,6 +2343,83 @@
           },
           "401": {
             "description": "UNAUTHORIZED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "INTERNAL_ERROR",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/me/locations": {
+      "post": {
+        "operationId": "postLocations",
+        "tags": [
+          "Forecast"
+        ],
+        "summary": "到着予測に使う位置情報を送信",
+        "description": "通信が途切れたときの再送に対応できるよう、複数の点（1〜100件）をまとめて受け取る。\n- activeな災害がない、または本人が滞在中なら、点を保存せず `{ tracking: false, acceptedCount: 0 }` を返す。アプリはこれを受け取ったら定期送信を止める。\n- accuracy が 100 を超えるか負、isMocked: true、recordedAt がサーバーの時刻より5分を超えて未来または60分より前の点は捨て、保存した件数を acceptedCount に返す。\n- speed・heading の負の値（iOS で取れなかったときの -1）は null として扱う。\n- declaredShelterId は保存する点に紐づけ、最新の有効な点に値があれば向きによる推定より優先する。\n- 受信時に、その利用者の60分より古い位置履歴を削除する。",
+        "security": [
+          {
+            "UserToken": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PostLocationsRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "受け付けた結果",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PostLocationsResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "INVALID_REQUEST",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHORIZED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "SHELTER_NOT_FOUND",
             "content": {
               "application/json": {
                 "schema": {
@@ -2986,7 +3438,7 @@
           "Admin"
         ],
         "summary": "災害を終了",
-        "description": "滞在中のチェックインをすべてチェックアウトする。",
+        "description": "滞在中のチェックインをすべてチェックアウトし、到着予測に使う位置の履歴をすべて削除する。",
         "security": [
           {
             "AdminToken": []
@@ -3047,6 +3499,126 @@
           },
           "409": {
             "description": "DISASTER_ALREADY_CLOSED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "INTERNAL_ERROR",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/forecast/arrivals": {
+      "get": {
+        "operationId": "getArrivalForecast",
+        "tags": [
+          "Forecast"
+        ],
+        "summary": "避難所ごとの到着予測",
+        "description": "避難所ごとの30分 / 60分 / 180分以内の到着予測人数（累積）と、適用したカバー率を返す。個人の位置は返さない。\n- observed はアプリで把握している人数、estimated はカバー率で割り戻した推定人数。\n- activeな災害がない場合は、disasterId: null で全避難所の予測人数を 0（カバー率は初期値）として返す。\n- リクエストのたびに計算する。管理画面は30秒おきのポーリングを想定する。",
+        "security": [
+          {
+            "AdminToken": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "避難所ごとの到着予測",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArrivalForecastResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHORIZED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "INTERNAL_ERROR",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/forecast/supplies": {
+      "get": {
+        "operationId": "getSupplyForecast",
+        "tags": [
+          "Forecast"
+        ],
+        "summary": "物資の過不足と移送の提案",
+        "description": "現在人数と180分以内の補正後予測到着人数をもとに、避難所ごとの物資の過不足と、余剰避難所から不足避難所への移送の提案を返す。\n- 対象属性がある物資は、属性が未入力の人やアプリで把握できない人の分を、滞在者・受付の代理登録者の割合で見積もる。\n- activeな災害がない場合は、disasterId: null・forecastArrivals: 0（currentOccupancy: 0）として現在在庫を返す。\n- 実際の移送は既存の入庫・配布 API で行う。",
+        "security": [
+          {
+            "AdminToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 14,
+              "default": 1,
+              "description": "想定日数（1〜14の整数、省略時は1）",
+              "example": 1
+            },
+            "required": false,
+            "description": "想定日数（1〜14の整数、省略時は1）",
+            "name": "days",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "物資の過不足と移送の提案",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SupplyForecastResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "INVALID_REQUEST",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHORIZED",
             "content": {
               "application/json": {
                 "schema": {

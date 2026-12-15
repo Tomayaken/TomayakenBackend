@@ -129,7 +129,9 @@ TomayakenBackend/
 │  ├ schemas/               # Zodスキーマ（OpenAPIの元）
 │  │
 │  ├ lib/                   # HTTPにもDBにも依存しない計算（距離の計算など）
-│  │  └ geo.ts
+│  │  ├ geo.ts
+│  │  ├ arrival-forecast.ts # 到着予測・カバー率（パラメータ一覧 FORECAST_PARAMS を含む）
+│  │  └ supply-forecast.ts  # 物資の必要量・属性補完・移送の提案
 │  │
 │  └ errors/
 │     └ app-error.ts

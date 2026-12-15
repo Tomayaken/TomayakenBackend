@@ -672,11 +672,12 @@ Request:
 ```
 
 - `points`: 1〜100件（必須）
-  - `latitude`（-90〜90）、`longitude`（-180〜180）、`accuracy`（0以上の水平精度m）、`recordedAt`（端末で測位した日時）は必須
+  - `latitude`（-90〜90）、`longitude`（-180〜180）、`accuracy`（水平精度m）、`recordedAt`（端末で測位した日時）は必須
   - `speed`（0以上の速さm/s）、`heading`（0以上360未満の進行方向）、`isMocked`（偽装された位置か、省略時は `false`）は任意
+  - OSが値を取れなかったときの無効値（iOS の `-1` など負の値）は400にしない。`speed`・`heading` は `null` として扱い、`accuracy` が負の点は保存しない
 - `declaredShelterId`: 利用者がアプリで行き先として選んだ避難所のID（任意。`null` または省略時は申告なし）。保存される位置の行に紐づけ、最新の有効点に値があれば向きによる推定より優先する。
 - activeな災害がない場合、または本人がすでにいずれかの避難所にチェックイン中（滞在中）の場合は、点を保存せず `{ "tracking": false, "acceptedCount": 0 }` を `200` で返す。アプリはこれを受け取ったら定期送信を止める。
-- 保存対象外の点（`accuracy > 100`、`isMocked: true`、`recordedAt` が未来または60分より前）は捨て、実際に保存した件数を `acceptedCount` に返す。
+- 保存対象外の点（`accuracy > 100` または負、`isMocked: true`、`recordedAt` がサーバーの時刻より5分を超えて未来または60分より前）は捨て、実際に保存した件数を `acceptedCount` に返す。
 - 受信時に、その利用者の60分より古い位置履歴を削除する。
 
 Response:

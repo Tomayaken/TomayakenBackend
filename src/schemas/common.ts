@@ -30,6 +30,13 @@ export const ErrorResponse = z
   })
   .openapi("ErrorResponse");
 
+/**
+ * クエリの数値。z.coerce.number() だけだと空文字（`?latitude=`）が 0 になるので、
+ * 空文字は「指定なし」として扱う。
+ */
+export const queryNumber = <T extends z.ZodType>(schema: T) =>
+  z.preprocess((value) => (value === "" ? undefined : value), schema);
+
 /** 一覧のレスポンス `{ items: [...] }` */
 export function itemsOf<T extends z.ZodType>(item: T) {
   return z.object({ items: z.array(item) });
